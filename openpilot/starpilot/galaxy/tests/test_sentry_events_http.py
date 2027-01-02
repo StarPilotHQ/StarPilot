@@ -18,13 +18,25 @@ class SentryEventsHTTPTest(unittest.TestCase):
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory).resolve()
       store = EventStore(root / "events")
-      receipt = store.record("alarm", 123, permitted=lambda: True)
+      receipt = store.record("alarm", 123, permitted=lambda: True, images={"wide": b"\xff\xd8test\xff\xd9"})
+      store.save_clip(receipt.event_id, [b"clip"])
+      nal = b"\x00\x00\x01"
+      sample = nal + b"\x67\x42\x00\x1f" + nal + b"\x68\x12" + nal + b"\x65\x01"
+      store.save_clip(receipt.event_id, [sample], "cabin", (640, 360))
+      movie = "/api/sentry/video/" + receipt.event_id + "/cabin"
+      video = "/api/sentry/clip/" + receipt.event_id
       access = GalaxyAccessOwner(root / "access")
       calls = []
       entered, release = threading.Event(), threading.Event()
       release.set()
 
       class PausedEvents:
+        def video(self, event_id, camera):
+          return SentryEvents(store).video(event_id, camera)
+
+        def clip(self, event_id):
+          return SentryEvents(store).clip(event_id)
+
         def snapshot(self):
           calls.append(True)
           result = SentryEvents(store).snapshot()
@@ -36,9 +48,11 @@ class SentryEventsHTTPTest(unittest.TestCase):
       worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
       worker.start()
 
-      def request(path, *, cookie=None, payload=None):
+      def request(path, *, cookie=None, payload=None, forwarded=True):
         # Exercise the password-backed forwarded path.
-        headers = {"Forwarded": "for=203.0.113.8", **({"Cookie": cookie} if cookie else {})}
+        headers = {**({"Forwarded": "for=203.0.113.8"} if forwarded else {}), **({"Cookie": cookie} if cookie else {})}
+        if path == movie:
+          headers["Range"] = "bytes=4-7"
         if payload is not None:
           headers.update({"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{server.server_port}"})
         connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=3)
@@ -55,10 +69,22 @@ class SentryEventsHTTPTest(unittest.TestCase):
         self.assertEqual(request(route)[0], 503)
         access.configure("password123", lambda: True)
         self.assertEqual(request(route)[0], 401)
+        # Clips never cross a tunnel or proxy, signed in or not.
+        self.assertEqual(request(video)[0], 403)
+        self.assertEqual(request(movie)[0], 403)
         self.assertEqual(calls, [])
         status, _, headers = request("/api/auth/login", payload={"password": "password123"})
         self.assertEqual(status, 200)
         cookie = headers["Set-Cookie"].split(";", 1)[0]
+        for path in (movie, video):
+          self.assertEqual(request(path, cookie=cookie)[0], 403)
+        self.assertEqual(request(movie, forwarded=False)[0], 401)
+        _, _, headers = request("/api/auth/session", forwarded=False)
+        local = headers["Set-Cookie"].split(";", 1)[0]
+        status, body, headers = request(movie, cookie=local, forwarded=False)
+        self.assertEqual((status, body, headers["Content-Type"]), (206, b"ftyp", "video/mp4"))
+        status, body, headers = request(video, cookie=local, forwarded=False)
+        self.assertEqual((status, body, headers["Cache-Control"]), (200, b"clip", "no-store"))
         status, body, headers = request(route, cookie=cookie)
         self.assertEqual(status, 200)
         self.assertEqual(headers["Cache-Control"], "no-store")

@@ -31,7 +31,7 @@ def interleaved_input(image: np.ndarray) -> np.ndarray:
 
 class ReplayNet:
   def __init__(self, runner: Path, model: Path, digest: str, image_shape: tuple, outputs: dict, *, decoder=None, driving=False,
-               bgr_lut: np.ndarray | None = None):
+               bgr_lut: np.ndarray | None = None, env: dict | None = None):
     with model.open("rb") as stream:
       if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
         raise ValueError(f"Unexpected DLC digest for {model.name}")
@@ -49,7 +49,6 @@ class ReplayNet:
       command = [runner, model, *outputs]
       if self.bgr_input:
         command.insert(1, "--bgr-lut")
-      env = None
       if driving:
         stage = str(runner.resolve().parent)
         env = dict(os.environ, LD_LIBRARY_PATH=os.pathsep.join(filter(None, (stage, os.getenv("LD_LIBRARY_PATH")))),

@@ -5,12 +5,12 @@ import platform
 from opendbc.car.structs import car
 from openpilot.common.params import Params
 from openpilot.common.hardware import PC, COMMA_HARDWARE
-from openpilot.system.manager.process import PythonProcess, NativeProcess, DaemonProcess
+from openpilot.system.manager.process import CameraProcess, PythonProcess, NativeProcess, DaemonProcess
 from openpilot.starpilot.maps.shadow_lifecycle import MapdShadowProcess
 from openpilot.starpilot.models.recovery_process import ModeldProcess
 from openpilot.starpilot.system.jetlink.process import JetlinkProcess
-from openpilot.starpilot.sentry_mode.preferences import enabled as sentry_enabled
-from openpilot.starpilot.galaxy.camera_request import requested as camera_requested
+from openpilot.starpilot.sentry_mode.preferences import enabled as sentry_enabled, read_preferences
+from openpilot.starpilot.galaxy.camera_request import camera_wanted, requested as camera_requested, sentry_requested
 from openpilot.starpilot.spot_monitor.preferences import enabled as vasm_enabled
 from openpilot.starpilot.spot_monitor.inference import DEFAULT_MODEL_PATH
 
@@ -145,8 +145,27 @@ def sensord_run(started: bool, params: Params, CP: car.CarParams) -> bool:
   return started or sentry_motion(started, params, CP)
 
 
+def sentry_video(started: bool, params: Params, CP: car.CarParams) -> bool:
+  if started or not sentry_requested():
+    return False
+  saved = read_preferences(params)
+  return saved.valid and saved.readable and saved.preferences.enabled and saved.preferences.live
+
+
 def parked_camera(started: bool, params: Params, CP: car.CarParams) -> bool:
-  return not started and camera_requested()
+  return not started and (camera_requested() or sentry_video(started, params, CP))
+
+
+def cameras_off(started: bool, params: Params, CP: car.CarParams) -> dict[str, str]:
+  """Cameras camerad leaves off. Only parked Sentry video runs with fewer than all of them."""
+  if driverview(started, params, CP) or not sentry_video(started, params, CP):
+    return {}
+  off = {}
+  if not camera_wanted('narrow'):
+    off["DISABLE_ROAD"] = "1"
+  if not read_preferences(params).preferences.cabin and not camera_wanted('cabin'):
+    off["DISABLE_DRIVER"] = "1"
+  return off
 
 
 def livestream(started: bool, params: Params, CP: car.CarParams) -> bool:
@@ -165,9 +184,9 @@ procs = [
   DaemonProcess("manage_athenad", "openpilot.system.athena.manage_athenad", "AthenadPid"),
   NativeProcess("loggerd", "openpilot/system/loggerd", ["./loggerd"], logging),
   NativeProcess("encoderd", "openpilot/system/loggerd", ["./encoderd"], only_onroad),
-  NativeProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(livestream, notcar)),
+  CameraProcess("stream_encoderd", "openpilot/system/loggerd", ["./encoderd", "--stream"], or_(or_(livestream, notcar), sentry_video), cameras_off),
   PythonProcess("logmessaged", "openpilot.system.logmessaged", always_run),
-  NativeProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(or_(driverview, livestream), parked_camera), enabled=not WEBCAM),
+  CameraProcess("camerad", "openpilot/system/camerad", ["./camerad"], or_(or_(driverview, livestream), parked_camera), cameras_off, enabled=not WEBCAM),
   PythonProcess("webcamerad", "openpilot.system.camerad.webcam.camerad", or_(driverview, parked_camera), enabled=WEBCAM),
   PythonProcess("proclogd", "openpilot.system.proclogd", only_onroad, enabled=platform.system() != "Darwin"),
   PythonProcess("journald", "openpilot.system.journald", only_onroad, platform.system() != "Darwin"),

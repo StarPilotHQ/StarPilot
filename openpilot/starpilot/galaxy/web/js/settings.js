@@ -199,7 +199,7 @@ export function sentryMonitorStatus(data, error = "") {
   if (error || !subtitle || label.startsWith("Waiting for monitor") || label === "Unavailable" || subtitle.includes("status is unavailable"))
     return { label: "Status unavailable", tone: "warning", detail: error ? "Reconnecting to the motion monitor…" : subtitle || "Checking motion monitor…" }
   if (label === "Monitoring motion") return { label: "Armed", tone: "armed", detail: subtitle }
-  if (label.startsWith("Arming")) return { label: "Arming", tone: "warning", detail: subtitle }
+  if (label.startsWith("Arming")) return { label, tone: "warning", detail: subtitle }
   return { label: "Disarmed", tone: "disarmed", detail: subtitle }
 }
 
@@ -494,7 +494,7 @@ export const ControlsSection = {
 }
 
 export const SettingsPage = {
-  emits: ["nested"],
+  emits: ["nested", "sentry-status"],
   components: { DeviceNameSettings, ZeroGPage, StarBoardPreview, CamerasPage, ModelsPage, ControlsSection, ControlsRows, SettingsMode, WikiHelp, GxCollapse, AppReminderSettings, GxSaveDialog, GxState, GalaxySettingRow, OnroadLayoutPage, FavoritesPage, SoundPacks, CloudProviderPage, ReverseProxySettings, GxNotice, VehicleControlsPage, SentryNotifications, PhoneNotifications },
   props: {
     mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
@@ -635,6 +635,24 @@ export const SettingsPage = {
           previous?.choices?.includes("Auto") && settingControl(previous) === "slider" && row.label === `Use Auto ${previous.label}`)
       })
     },
+    // Keep the original cards for search and edit indices. Sentry nests each
+    // accordion under the switch that enables its rows.
+    settingsPanels() {
+      const panels = []
+      for (const card of this.rowCards) {
+        const header = this.state.data?.page === "sentry" && !card.collapsible ?
+          card.entries.find(({ row }) => row.id === "sentry:enabled" || row.id === "sentry:live") : null
+        const parent = this.state.data?.page === "sentry" && card.collapsible && card.entries.at(-1)?.parent
+        const panel = parent && panels.find(item => item.visible && item.switchId === parent)
+        if (panel) {
+          if (card.entries.some(entry => entry.visible)) panel.sections.push(card)
+        } else {
+          panels.push({ key: card.key, switchId: header?.row.id, sections: [card],
+            visible: !card.entries.length || card.entries.some(entry => entry.visible) })
+        }
+      }
+      return panels
+    },
     // A heading row starts its own card; the rows after it belong to that card.
     rowCards() {
       const heads = []
@@ -649,7 +667,7 @@ export const SettingsPage = {
       if (!groups) for (const entry of this.visibleRows) if (!entry.row.heading) cards[owner[entry.index] || 0].entries.push(entry)
       const firstCollapsible = cards.find(card => card.collapsible && card.entries.some(entry => entry.visible))
       for (const card of cards) if (card.collapsible) {
-        card.open = this.state.openCards == null ? card === firstCollapsible : this.state.openCards.includes(card.key)
+        card.open = this.state.openCards == null ? page !== "sentry" && card === firstCollapsible : this.state.openCards.includes(card.key)
         card.on = card.entries.filter(({ row, visible }) => visible && row.value === "On").length
       }
       if (["aggressive", "standard", "relaxed"].includes(page)) {
@@ -670,10 +688,14 @@ export const SettingsPage = {
       // On the Tesla Wheel Controls page every control sits under its own card, so the page's empty first card goes.
       // Other pages keep it: on a nested page its header holds the title, Simple/Advanced and help.
       const teslaWheel = this.state.data?.page === "wheel" && (this.state.data.rows || []).some(row => String(row.id || "").startsWith("tesla_input:"))
-      return (teslaWheel || this.repeatsPageTitle) && !cards[0].entries.length && !cards[0].jerkLink && kept.length > 1 ? kept.slice(1) : kept
+      return (teslaWheel || this.repeatsPageTitle || this.initialPage === "sentry") && !cards[0].entries.length && !cards[0].jerkLink && kept.length > 1 ? kept.slice(1) : kept
     },
   },
   watch: {
+    sentryStatus: {
+      immediate: true,
+      handler(status) { if (this.initialPage === "sentry") this.$emit("sentry-status", status) },
+    },
     crumbName: {
       immediate: true,
       handler(name) {
@@ -932,7 +954,7 @@ export const SettingsPage = {
       </div>
       <GxState v-if="mode !== 'local'">Local settings are unavailable in preview.</GxState>
       <template v-else>
-        <GxNotice v-if="state.data && state.data.vehicleIdentified === false && (initialPage !== 'hub' || ['driving', 'vehicle'].includes(controlCategory.id))" tone="info">Vehicle not identified yet. <template v-if="vehicleSection">You can choose a vehicle manually below while offroad.</template><template v-else>Turn on the car and wait for fingerprinting; vehicle-specific settings will then appear here.</template></GxNotice>
+        <GxNotice v-if="state.data && state.data.page !== 'sentry' && state.data.vehicleIdentified === false && (initialPage !== 'hub' || ['driving', 'vehicle'].includes(controlCategory.id))" tone="info">Vehicle not identified yet. <template v-if="vehicleSection">You can choose a vehicle manually below while offroad.</template><template v-else>Turn on the car and wait for fingerprinting; vehicle-specific settings will then appear here.</template></GxNotice>
         <PhoneNotifications v-if="phoneOpen" :mode="mode" :unauthorized="unauthorized" />
         <GxState v-if="state.status === 'loading' && state.showLoading" loading>Reading your device’s saved preferences…</GxState>
         <GxNotice tone="danger" v-else-if="state.status === 'unavailable' && !state.error">The device could not read these preferences. Reconnecting automatically…</GxNotice>
@@ -986,11 +1008,13 @@ export const SettingsPage = {
             <div v-if="state.jerkOpen" class="gx-settings__actions gx-actions">
               <button type="button" class="gx-btn gx-btn--tonal" @click="state.jerkOpen = false"><i class="bi bi-arrow-left" aria-hidden="true"></i> {{ state.data.title }}</button>
             </div>
-            <GxCollapse v-for="(card, cardIndex) in rowCards" :key="card.key"><section :data-setting="card.key || undefined" v-show="!card.entries.length || card.entries.some(entry => entry.visible)" class="gx-card gx-settings__section">
-              <button v-if="card.collapsible" type="button" class="gx-section__header gx-section__header--toggle" :class="{ 'gx-section__header--about': card.desc }" :aria-expanded="card.open" @click="toggleCard(card.key)"><i class="bi" :class="card.icon || activeSection.icon" aria-hidden="true"></i><span class="gx-section__heading"><span class="gx-section__title">{{ card.title }}</span><span v-if="card.desc" class="gx-section__about">{{ card.desc }}</span></span><span v-if="card.on" class="gx-pill">{{ card.on }} on</span><i class="bi bi-chevron-down gx-section__chevron" aria-hidden="true"></i></button>
-              <div v-else-if="!['main', 'jerk'].includes(card.key)" class="gx-section__header" :class="{ 'gx-section__header--about': card.desc }"><i class="bi" :class="card.icon || activeSection.icon" aria-hidden="true"></i><span class="gx-section__heading"><span class="gx-section__title">{{ card.title }}</span><span v-if="card.desc" class="gx-section__about">{{ card.desc }}</span></span></div>
-              <div v-else-if="!repeatsPageTitle" class="gx-section__header"><i class="bi" :class="activeSection.icon" aria-hidden="true"></i><span class="gx-section__title">{{ state.jerkOpen ? card.title : state.data.page === 'hub' ? activeSection.label : state.data.title }}</span>
-                <div v-if="state.data.page === 'sentry'" class="gx-sentry-status" :class="'gx-sentry-status--' + sentryStatus.tone" role="status">
+            <GxCollapse v-for="(panel, cardIndex) in settingsPanels" :key="panel.key"><section :data-setting="panel.key || undefined" v-show="panel.visible"
+              class="gx-card gx-settings__section" :class="{ 'gx-sentry-switch': panel.switchId }" :aria-label="panel.switchId ? panel.sections[0].title : undefined">
+              <template v-for="card in panel.sections" :key="card.key">
+              <button v-if="card.collapsible" :data-setting="panel.switchId ? card.key : undefined" type="button" class="gx-section__header gx-section__header--toggle" :class="{ 'gx-section__header--about': card.desc }" :aria-expanded="card.open" @click="toggleCard(card.key)"><i class="bi" :class="card.icon || activeSection.icon" aria-hidden="true"></i><span class="gx-section__heading"><span class="gx-section__title">{{ card.title }}</span><span v-if="card.desc" class="gx-section__about">{{ card.desc }}</span></span><span v-if="card.on" class="gx-pill">{{ card.on }} on</span><i class="bi bi-chevron-down gx-section__chevron" aria-hidden="true"></i></button>
+              <div v-else-if="!panel.switchId && !['main', 'jerk'].includes(card.key)" class="gx-section__header" :class="{ 'gx-section__header--about': card.desc }"><i class="bi" :class="card.icon || activeSection.icon" aria-hidden="true"></i><span class="gx-section__heading"><span class="gx-section__title">{{ card.title }}</span><span v-if="card.desc" class="gx-section__about">{{ card.desc }}</span></span></div>
+              <div v-else-if="!panel.switchId && !repeatsPageTitle" class="gx-section__header"><i class="bi" :class="activeSection.icon" aria-hidden="true"></i><span class="gx-section__title">{{ state.jerkOpen ? card.title : state.data.page === 'hub' ? activeSection.label : state.data.title }}</span>
+                <div v-if="state.data.page === 'sentry' && initialPage !== 'sentry'" class="gx-sentry-status" :class="'gx-sentry-status--' + sentryStatus.tone" role="status">
                   <strong class="gx-sentry-status__label"><span class="gx-status-dot" aria-hidden="true"></span>{{ sentryStatus.label }}</strong>
                   <span class="gx-sentry-status__detail">{{ sentryStatus.detail }}</span>
                 </div>
@@ -1006,10 +1030,13 @@ export const SettingsPage = {
                 <button type="button" class="gx-btn gx-btn--tonal" @click="state.jerkOpen = true">Manage</button>
               </div>
               </div></GxCollapse>
+              <p v-if="panel.switchId && card.desc && card.entries[0].row.available" class="gx-note">{{ card.desc }}</p>
+              </template>
               <div v-if="!cardIndex && !visibleRows.length" class="gx-empty"><template v-if="state.data.page === 'starport_options'">Turn on StarPort to manage connection options. <a class="gx-link" href="#/starport">Open StarPort setup</a></template><template v-else>No matching settings.</template></div>
             </section></GxCollapse>
             <GxCollapse><div v-if="state.data.page === 'sounds'" v-show="categoryVisible" :inert="!categoryVisible"><SoundPacks :unauthorized="unauthorized" :busy="busy" @installed="refreshSoundChoices" @removed="refreshSoundChoices" /></div></GxCollapse>
-            <section v-if="state.data.page === 'sentry'" id="sentry-panel-alerts" aria-label="Sentry alerts"><SentryNotifications :mode="mode" :unauthorized="unauthorized" /></section>
+            <section v-if="state.data.page === 'sentry'" id="sentry-panel-alerts" aria-label="Sentry alerts"><SentryNotifications :mode="mode" :unauthorized="unauthorized"
+              :expanded="state.openCards?.includes('notifications') || false" @toggle="state.openCards = $event ? ['notifications'] : []" /></section>
             </template>
           </div>
           </Transition>

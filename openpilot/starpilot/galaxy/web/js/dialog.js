@@ -1,13 +1,13 @@
 // Native modal behavior provides focus trapping, Escape, and focus restoration.
 export const GxDialog = {
   inheritAttrs: false,
-  props: { labelledby: { type: String, required: true }, describedby: String, alert: Boolean },
+  props: { labelledby: { type: String, required: true }, describedby: String, alert: Boolean, persistent: Boolean },
   emits: ["close"],
   mounted() { this.$refs.dialog.showModal() },
   beforeUnmount() { this.$refs.dialog.close() },
   methods: {
     backdrop(event) {
-      if (event.target !== this.$refs.dialog) return
+      if (this.persistent || event.target !== this.$refs.dialog) return
       const rect = event.target.getBoundingClientRect()
       if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) this.$emit("close")
     },

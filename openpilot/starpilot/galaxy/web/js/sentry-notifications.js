@@ -11,8 +11,12 @@ const RELAY_CONFIRM = {
   relayForget: { title: "Forget the relay on this comma?", question: "This only clears it here. A copied credential is not revoked.", label: "Forget", danger: true },
 }
 export const alertTypes = [
-  { key: "motion", label: "Motion & alarm notifications",
-    description: "Notify when parked motion or an alarm is detected. Events and photos are still saved when off." },
+  { key: "motion", label: "Motion notifications",
+    description: "Notify when the parked car moves or keeps moving. Events and photos are still saved when off." },
+  { key: "approach", label: "Person approaching notifications",
+    description: "Notify when Enhanced Sentry sees a person coming closer. Events and video are still saved when off." },
+  { key: "linger", label: "Person lingering notifications",
+    description: "Notify when Enhanced Sentry sees a person staying near the car. Events and video are still saved when off." },
   { key: "battery", label: "Low battery notifications",
     description: "Notify before the car battery reaches the power cutoff. Low-battery events are still saved when off." },
 ]
@@ -80,7 +84,8 @@ export class NotificationClient {
 export const SentryNotifications = {
   components: { GxCollapse, GxConfirmDialog, GxNotice },
   name: "SentryNotifications",
-  props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
+  emits: ["toggle"],
+  props: { expanded: Boolean, mode: { type: String, required: true }, unauthorized: { type: Function, required: true } },
   data: () => ({ nativePush: !!window.StarPilotApp?.sentryPush, pushState: {}, testingId: '', testPoll: null, relayUrl: '', enrollmentCode: '', relayPending: null, channels, labels, alertTypes, notifications: null, notificationBusy: false, notificationTesting: false, notificationError: "",
     channelSetup: {},
     drafts: Object.fromEntries(channels.map(name => [name, { url: "", token: "" }])) }),
@@ -191,7 +196,12 @@ export const SentryNotifications = {
   },
   template: `
     <section class="gx-card" aria-label="Sentry notifications" :inert="notificationBusy" :aria-busy="notificationBusy || undefined">
-      <div class="gx-section__header"><i class="bi bi-bell" aria-hidden="true"></i><span class="gx-section__title">Notifications</span></div><div class="gx-panel gx-stack">
+      <button type="button" class="gx-section__header gx-section__header--toggle" :aria-expanded="expanded" @click="$emit('toggle', !expanded)">
+        <i class="bi bi-bell" aria-hidden="true"></i><span class="gx-section__title">Notifications</span>
+        <span v-if="notificationError || notifications?.queueFull" class="gx-pill gx-pill--warn">Check delivery</span>
+        <i class="bi bi-chevron-down gx-section__chevron" aria-hidden="true"></i>
+      </button>
+      <GxCollapse><div v-show="expanded" class="gx-panel gx-stack">
       <p class="gx-note">Receive new locally recorded Sentry events. Notification settings never stop events from being saved.</p>
       <p v-if="mode !== 'local'">Notification configuration is available on your connected device.</p>
       <template v-else>
@@ -296,6 +306,6 @@ export const SentryNotifications = {
           <GxConfirmDialog v-if="relayConfirm" labelledby="sentry-relay-confirm-title" :title="relayConfirm.title" :question="relayConfirm.question"
             :confirm-label="relayConfirm.label" :danger="relayConfirm.danger" @cancel="relayPending = null" @confirm="confirmRelay" />
         </template>
-      </template></div>
+      </template></div></GxCollapse>
     </section>`,
 }

@@ -1,6 +1,6 @@
 import { connectionPath, gathered, post } from "./live-camera.js"
 
-// Replay and footage video for viewers away from the comma, over a WebRTC data channel instead of the Galaxy tunnel.
+// Replay, footage and Sentry video for viewers away from the comma, over a WebRTC data channel instead of the Galaxy tunnel.
 const NO_RELAY = "Away from the comma's network, video goes through your Cloudflare relay. Set it up on the Live Camera page."
 export const RELAY_ALLOWANCE_USED = "This month's free relay allowance is used. Route video works again on the 1st, or on the comma's network."
 
@@ -38,7 +38,7 @@ export async function loadFootage(channel, segment, camera, { signal, progress =
     parts.push(part)
     offset += part.byteLength
     retries = 0
-    progress(offset, size)
+    progress(offset, size, part)
   }
   return new Blob(parts, { type: "video/mp4" })
 }
@@ -148,6 +148,9 @@ export class ReplayChannel {
   }
   footage(segment, camera, offset, signal) {
     return this.request({ type: "footage", segment, camera, offset }, signal)
+  }
+  sentry(event, camera, offset, signal) {
+    return this.request({ type: "sentry", event, camera, offset }, signal)
   }
   async request(body, signal) {
     try { await this.connect() } catch (error) {

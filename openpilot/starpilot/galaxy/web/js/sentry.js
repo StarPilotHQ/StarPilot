@@ -1,15 +1,22 @@
 import { WikiHelp } from './wiki-help.js'
 import { GxState } from "./state.js"
-import { SettingsPage } from "./settings.js"
+import { SettingsPage, sentryMonitorStatus } from "./settings.js"
 import { GxNotice } from "./notice.js"
 import { BluetoothNotice, bluetoothConnection } from "./bluetooth-notice.js"
 import { SnapshotFeed } from "./snapshot-feed.js"
 import { BalancedImage } from "./white-balance.js"
 import { deleteRecords, storedSize } from "./record-deletion.js"
 import { GxConfirmDialog, GxDialog } from "./dialog.js"
+import { SentryPlayer, cameraName, clipName, clipUrl, imageUrl, playable } from "./sentry-player.js"
 
 // Historical motion records and independently configured notifications.
 const ID = /^[0-9a-f]{32}$/
+
+const evidenceLimits = { peakMg: 50000, nearSeconds: 86400, vehicleAgeMs: 10000, approachAgeMs: 10000, lingerSeconds: 120 }
+const validMedia = media => media && typeof media === "object" && !Array.isArray(media) &&
+  Object.entries(media).every(([camera, format]) => ["wide", "cabin"].includes(camera) && ["mp4", "h264"].includes(format))
+const validCameras = cameras => Array.isArray(cameras) && cameras.length <= 2 && new Set(cameras).size === cameras.length &&
+  cameras.every(camera => ["wide", "cabin"].includes(camera))
 
 export function validSentryEvents(value) {
   if (value?.schemaVersion !== 1 || value.source !== "local" || typeof value.scanIncomplete !== "boolean" ||
@@ -18,12 +25,19 @@ export function validSentryEvents(value) {
   if (value.storageIncomplete !== undefined && typeof value.storageIncomplete !== "boolean") return false
   const seen = new Set()
   return value.events.every((event) => {
-    if (event === null || typeof event !== "object" || Object.keys(event).some((key) => !["eventId", "kind", "systemTimeMs", "images", "simulated", "voltage", "cutoff"].includes(key)) ||
+    if (event === null || typeof event !== "object" || Object.keys(event).some((key) => !["eventId", "kind", "systemTimeMs", "images", "simulated", "voltage", "cutoff", "personAgeMs", "clip", "trigger", "protected", "media", "recording", ...Object.keys(evidenceLimits)].includes(key)) ||
+        Object.entries(evidenceLimits).some(([key, max]) => event[key] !== undefined && (!Number.isSafeInteger(event[key]) || event[key] < 0 || event[key] > max)) ||
+        (event.protected !== undefined && event.protected !== true) ||
+        (event.media !== undefined && !validMedia(event.media)) ||
         (event.kind === "battery" ? ![event.voltage, event.cutoff].every((tenths) => Number.isSafeInteger(tenths) && tenths > 0 && tenths < 1000) :
           event.voltage !== undefined || event.cutoff !== undefined) ||
+        (event.trigger !== undefined && (event.kind !== "warning" || !["approach", "linger", "impact", "vehicle", "obstruction"].includes(event.trigger))) ||
+        (event.clip !== undefined && event.clip !== true) ||
+        (event.personAgeMs !== undefined && (!["warning", "alarm"].includes(event.kind) || !Number.isSafeInteger(event.personAgeMs) ||
+          event.personAgeMs < 0 || event.personAgeMs > 10000)) ||
         (event.simulated !== undefined && event.simulated !== true) ||
-        (event.images !== undefined && (!Array.isArray(event.images) || event.images.length > 2 ||
-          new Set(event.images).size !== event.images.length || event.images.some((camera) => !["wide", "cabin"].includes(camera)))) ||
+        (event.recording !== undefined && !validCameras(event.recording)) ||
+        (event.images !== undefined && !validCameras(event.images)) ||
         typeof event.eventId !== "string" || !ID.test(event.eventId) || seen.has(event.eventId) ||
         !["warning", "alarm", "selfie", "battery"].includes(event.kind) || !Number.isSafeInteger(event.systemTimeMs) ||
         event.systemTimeMs <= 0 || event.systemTimeMs > 8_640_000_000_000_000) return false
@@ -43,6 +57,13 @@ export class SentryEventsFeed extends SnapshotFeed {
   static invalid = "Local motion records are unavailable."
   stop() { this.deleting = false; super.stop() }
   emit() { this.publish({ status: this.status, data: this.data, error: this.error, deleting: this.deleting === true }) }
+  protect(event) {
+    if (!ID.test(event.eventId)) return Promise.resolve(false)
+    return deleteRecords(this, "./api/sentry/events/protect", { eventId: event.eventId, protected: !event.protected }, {
+      valid: validSentryEvents,
+      accept: data => { this.data = data; this.status = "ready"; this.error = ""; this.emit() },
+    })
+  }
   remove(eventId) {
     if (eventId != null && !ID.test(eventId)) return Promise.resolve(false)
     return deleteRecords(this, "./api/sentry/events/delete", eventId == null ? { all: true, confirmed: true } : { eventId }, {
@@ -52,7 +73,7 @@ export class SentryEventsFeed extends SnapshotFeed {
   }
 }
 
-const KINDS = { alarm: { label: "Alarm", icon: "bi-bell" }, warning: { label: "Motion", icon: "bi-exclamation-triangle" },
+const KINDS = { alarm: { label: "Repeated motion", icon: "bi-arrow-repeat" }, warning: { label: "Motion", icon: "bi-exclamation-triangle" },
   selfie: { label: "Selfie", icon: "bi-camera" }, battery: { label: "Low battery", icon: "bi-battery-half" } }
 const pad = (n) => String(n).padStart(2, "0")
 const isoDate = (date) => `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
@@ -77,27 +98,32 @@ export function timeline(events) {
 
 export const SentryEventsPage = {
   name: "SentryEventsPage",
-  components: { WikiHelp, GxState, GxNotice, GxDialog, GxConfirmDialog, BluetoothNotice, SettingsPage, BalancedImage },
-  props: { mode: { type: String, required: true }, unauthorized: { type: Function, required: true },
+  components: { WikiHelp, GxState, GxNotice, GxDialog, GxConfirmDialog, BluetoothNotice, SettingsPage, BalancedImage, SentryPlayer },
+  props: { mode: { type: String, required: true }, remote: Boolean, unauthorized: { type: Function, required: true },
     go: { type: Function, required: true }, initialTab: { type: String, default: "events" } },
   data() {
-    return { bluetooth: bluetoothConnection(), status: "idle", data: null, error: "", deleting: false,
-      day: null, filter: "all", cameras: {}, highlighted: "", expanded: null, pendingDelete: null, calendar: false, month: null, now: Date.now() }
+    return { monitor: sentryMonitorStatus(null), showDetails: false, bluetooth: bluetoothConnection(), status: "idle", data: null, error: "", deleting: false,
+      day: null, filter: "all", cameras: {}, highlighted: "", expanded: null, pendingDelete: null, unprotect: null, playing: null, calendar: false, month: null, now: Date.now() }
   },
   created() { this.feed = new SentryEventsFeed({ publish: (update) => Object.assign(this.$data, update), unauthorized: this.unauthorized }) },
   mounted() {
-    this.visibility = () => { if (document.hidden) this.feed.stop(); else if (this.mode === "local") this.feed.start() }
+    this.visibility = () => {
+      if (document.hidden || this.initialTab === "settings" || this.mode !== "local") this.feed.stop()
+      else this.feed.start()
+    }
     document.addEventListener("visibilitychange", this.visibility)
-    if (this.mode === "local" && !document.hidden) this.feed.start()
-    if (this.initialTab && this.initialTab !== "events") this.scrollSection(this.initialTab)
+    this.visibility()
   },
   beforeUnmount() { document.removeEventListener("visibilitychange", this.visibility); this.feed.stop() },
-  watch: { initialTab(tab) { this.scrollSection(tab) },
-    // The event list loads above Settings and pushes it down.
-    status(now, before) { if (now === "ready" && before === "loading" && this.initialTab === "settings") this.scrollSection("settings") },
-    data() { this.now = Date.now() } },
+  watch: {
+    initialTab() { this.visibility() },
+    data() { this.now = Date.now() },
+  },
   computed: {
     kinds: () => KINDS,
+    triggers: () => ({ approach: "Person approaching", linger: "Person lingering", impact: "Strong movement", vehicle: "Vehicle moving closer", obstruction: "Limited visibility" }),
+    // A failed refresh empties the list; the open clip keeps the event it started with.
+    playingEvent() { return this.events.find((event) => event.eventId === this.playing.event.eventId) || this.playing.event },
     events() { return timeline(this.data?.events || []) },
     dates() { return [...new Set(this.events.map((event) => event.date))] },
     latest() { return this.dates[0] || isoDate(new Date(this.now)) },
@@ -129,12 +155,25 @@ export const SentryEventsPage = {
     },
   },
   methods: {
-    systemTime, storedSize, dayLabel,
+    systemTime, storedSize, dayLabel, cameraName, clipName, clipUrl, imageUrl, playable,
+    label(event) { return this.triggers[event.trigger] || KINDS[event.kind].label },
+    play(event) {
+      const cameras = playable(event), shown = event.images?.length ? this.camera(event) : "wide"
+      this.playing = { event, camera: cameras.includes(shown) ? shown : cameras[0] }
+    },
+    recordingLabel(event) {
+      return event.media ? cameraName(event.recording[0]) + " clip still recording…" : "Recording clip…"
+    },
+    savedCameras: (event) => ["wide", "cabin"].filter((camera) => event.images?.includes(camera) || event.media?.[camera]).map(cameraName).join(" + "),
+    rawClips: (event) => Object.keys(event.media || {}).filter((camera) => event.media[camera] === "h264"),
     ago(ms) { return ago(ms, this.now) },
-    imageUrl: (event, camera) => "./api/sentry/image/" + event.eventId + "/" + camera,
     camera(event) { return event.images.includes(this.cameras[event.eventId]) ? this.cameras[event.eventId] : event.images[0] },
     other(event) { return event.images.find((camera) => camera !== this.camera(event)) },
-    cameraName: (camera) => camera === "cabin" ? "Cabin" : "Road",
+    confirmUnprotect() {
+      const event = this.unprotect
+      this.unprotect = null
+      return this.feed.protect(event)
+    },
     confirmDelete() {
       const target = this.pendingDelete
       this.pendingDelete = null
@@ -151,18 +190,29 @@ export const SentryEventsPage = {
       this.highlighted = event.eventId
       this.$nextTick(() => document.getElementById("sentry-event-" + event.eventId)?.scrollIntoView({ behavior: "smooth", block: "center" }))
     },
-    scrollSection(section) {
-      this.$nextTick(() => document.getElementById("sentry-panel-" + section)?.scrollIntoView({ block: "start" }))
+    selectTab(tab) {
+      if (tab !== this.initialTab) this.go(tab === "events" ? "/cameras/events" : "/cameras/sentry-settings")
     },
   },
   template: `
     <div class="gx-view gx-home gx-sentry" aria-label="Sentry">
-      <header class="gx-settings__header gx-page-header"><div><h1>Sentry</h1>
-        <p>Review parked events, configure motion monitoring, and choose what sends notifications.</p></div>
-        <div class="gx-actions"><WikiHelp :path="initialTab === 'settings' ? '/cameras/sentry-settings' : '/cameras/events'" /><button type="button" class="gx-btn gx-btn--tonal" @click="scrollSection('settings')"><i class="bi bi-gear" aria-hidden="true"></i> Settings</button></div></header>
-
-      <section id="sentry-panel-events" aria-label="Sentry events" class="gx-sentry__events">
-        <h3>Events</h3>
+      <header class="gx-page-header">
+        <div class="gx-sentry__title">
+          <h1>Sentry</h1>
+          <button type="button" class="gx-pill" :class="{ 'gx-pill--ready': monitor.tone === 'armed', 'gx-pill--warn': monitor.tone === 'warning' }"
+            :aria-expanded="showDetails" aria-controls="sentry-monitor-detail" @click="showDetails = !showDetails">
+            <span role="status">{{ monitor.label }}</span>
+            <i class="bi" :class="showDetails ? 'bi-chevron-up' : 'bi-chevron-down'" aria-hidden="true"></i>
+          </button>
+          <WikiHelp :path="initialTab === 'settings' ? '/cameras/sentry-settings' : '/cameras/events'" />
+        </div>
+        <p v-show="showDetails" id="sentry-monitor-detail">{{ monitor.detail }}</p>
+      </header>
+      <div class="gx-tabs gx-segmented" role="group" aria-label="Sentry views">
+        <button type="button" :aria-pressed="initialTab === 'events'" @click="selectTab('events')">Events</button>
+        <button type="button" :aria-pressed="initialTab === 'settings'" @click="selectTab('settings')">Settings</button>
+      </div>
+      <section v-if="initialTab === 'events'" id="sentry-panel-events" aria-label="Sentry events" class="gx-sentry__events">
         <GxState v-if="mode !== 'local'">Local motion records are unavailable in preview.</GxState>
         <template v-else>
           <GxState v-if="status === 'loading'" loading>Reading local motion events…</GxState>
@@ -194,8 +244,8 @@ export const SentryEventsPage = {
               </div>
               <div class="gx-sentry-strip" role="group" :aria-label="'Events on ' + dayLabel(stripDate) + ' by time of day'">
                 <button v-for="event in strip" :key="event.eventId" type="button" class="gx-sentry-strip__mark" :class="'gx-sentry-dot--' + event.kind"
-                  :style="{ left: Math.min(97, Math.max(3, event.hour / 24 * 100)) + '%' }" :title="event.time + ' · ' + kinds[event.kind].label"
-                  :aria-label="kinds[event.kind].label + ' at ' + event.time" @click="jump(event)"></button>
+                  :style="{ left: Math.min(97, Math.max(3, event.hour / 24 * 100)) + '%' }" :title="event.time + ' · ' + label(event)"
+                  :aria-label="label(event) + ' at ' + event.time" @click="jump(event)"></button>
                 <span v-if="!strip.length" class="gx-note">No events on this date</span>
               </div>
               <div class="gx-sentry-strip__scale" aria-hidden="true"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>12a</span></div>
@@ -206,7 +256,7 @@ export const SentryEventsPage = {
                 {{ kind === 'all' ? 'All (' + dated.length + ')' : kinds[kind].label + ' (' + dated.filter(event => event.kind === kind).length + ')' }}</button>
             </div>
             <div class="gx-actions gx-sentry-events__bar"><p class="gx-note">{{ shown.length }} shown · {{ data.storageIncomplete ? 'at least ' : '' }}{{ storedSize(data.storageBytes) }} stored</p>
-              <button v-if="data.events.length" type="button" class="gx-btn gx-btn--tonal" :disabled="deleting" @click="pendingDelete = { all: true }">Delete All ({{ data.events.length }})</button></div>
+              <button type="button" v-if="data.events.some(e => !e.protected)" class="gx-btn gx-btn--tonal" :disabled="deleting" @click="pendingDelete = { all: true }">Delete unprotected ({{ data.events.filter(e => !e.protected).length }})</button></div>
             <GxNotice v-if="data.scanIncomplete" tone="warn">This scan was incomplete. More local motion events may exist.</GxNotice>
             <GxState v-if="!data.events.length">No motion events yet. Events appear here when Sentry detects motion while parked.</GxState>
             <div v-else-if="!shown.length" class="gx-card gx-panel gx-stack gx-sentry-empty"><p class="gx-note">No matching events{{ selected ? ' on ' + dayLabel(selected) : '' }}.</p>
@@ -218,23 +268,39 @@ export const SentryEventsPage = {
               <ol class="gx-sentry-list">
                 <li v-for="event in group.events" :key="event.eventId" :id="'sentry-event-' + event.eventId" class="gx-sentry-list__item">
                   <div class="gx-sentry-list__head">
-                    <span class="gx-pill gx-sentry-kind" :class="'gx-sentry-kind--' + event.kind"><i class="bi" :class="kinds[event.kind].icon" aria-hidden="true"></i>{{ kinds[event.kind].label }}</span>
-                    <strong>{{ event.time }}</strong><span class="gx-note">{{ ago(event.systemTimeMs) }}</span>
-                    <button type="button" class="gx-icon-btn gx-sentry-list__delete" :aria-label="'Delete ' + kinds[event.kind].label.toLowerCase() + ' event'" :disabled="deleting" @click="pendingDelete = event"><i class="bi bi-trash3" aria-hidden="true"></i></button>
+                    <span class="gx-pill gx-sentry-kind" :class="'gx-sentry-kind--' + event.kind"><i class="bi" :class="kinds[event.kind].icon" aria-hidden="true"></i>{{ label(event) }}</span>
+                    <strong>{{ event.time }}</strong>
+                    <button type="button" class="gx-icon-btn gx-sentry-list__protect" :aria-pressed="event.protected === true" :disabled="deleting"
+                      :aria-label="(event.protected ? 'Unprotect ' : 'Protect ') + label(event).toLowerCase() + ' event'" :title="event.protected ? 'Protected from cleanup and deletion' : 'Protect from cleanup and deletion'"
+                      @click="event.protected ? unprotect = event : feed.protect(event)"><i class="bi" :class="event.protected ? 'bi-lock-fill' : 'bi-unlock'" aria-hidden="true"></i></button>
+                    <button type="button" class="gx-icon-btn" :aria-label="'Delete ' + label(event).toLowerCase() + ' event'" :disabled="deleting || event.protected" @click="pendingDelete = event"><i class="bi bi-trash3" aria-hidden="true"></i></button>
                   </div>
                   <article class="gx-card gx-sentry-event" :class="{ 'gx-sentry-event--highlighted': highlighted === event.eventId }">
-                    <div v-if="!bluetooth && event.images?.length" class="gx-sentry-event__frame">
-                      <button type="button" class="gx-sentry-event__open" :aria-label="'Expand ' + cameraName(camera(event)) + ' photo'" @click="expanded = { event, camera: camera(event) }">
-                        <BalancedImage :key="camera(event)" :balance="camera(event) === 'cabin'" :src="imageUrl(event, camera(event))" :alt="cameraName(camera(event)) + ' camera at ' + kinds[event.kind].label.toLowerCase() + ' event'" class="gx-media" />
+                    <div v-if="!bluetooth && (event.images?.length || playable(event).length || event.recording)" class="gx-sentry-event__frame">
+                      <button v-if="event.images?.length" type="button" class="gx-sentry-event__open" :aria-label="'Expand ' + cameraName(camera(event)) + ' photo'" @click="expanded = { event, camera: camera(event) }">
+                        <BalancedImage :key="camera(event)" :balance="camera(event) === 'cabin'" :src="imageUrl(event, camera(event))" :alt="cameraName(camera(event)) + ' camera at ' + label(event).toLowerCase() + ' event'" class="gx-media" />
                         <span class="gx-sentry-event__expand"><i class="bi bi-arrows-angle-expand" aria-hidden="true"></i>Expand</span></button>
-                      <button v-if="other(event)" type="button" class="gx-sentry-event__pip" :aria-label="'Show ' + cameraName(other(event)) + ' camera'" @click="cameras[event.eventId] = other(event)">
+                      <button v-if="playable(event).length" type="button" class="gx-sentry-event__play" :aria-label="'Play ' + label(event).toLowerCase() + ' clip from ' + event.time" @click="play(event)"><i class="bi bi-play-fill" aria-hidden="true"></i></button>
+                      <span v-if="event.recording" class="gx-live__badge gx-pill" role="status"><span class="gx-spinner" aria-hidden="true"></span>{{ recordingLabel(event) }}</span>
+                      <button v-if="event.images?.length && other(event)" type="button" class="gx-sentry-event__pip" :aria-label="'Show ' + cameraName(other(event)) + ' camera'" @click="cameras[event.eventId] = other(event)">
                         <BalancedImage :key="other(event)" :balance="other(event) === 'cabin'" :src="imageUrl(event, other(event))" alt="" class="gx-media" /><span class="gx-sentry-event__pip-label" aria-hidden="true"><i class="bi bi-arrow-left-right"></i> {{ cameraName(other(event)) }}</span></button>
                     </div>
                     <div class="gx-panel gx-sentry-event__meta">
                       <span v-if="event.kind === 'battery'">Battery {{ (event.voltage / 10).toFixed(1) }} V, turns off at {{ (event.cutoff / 10).toFixed(1) }} V</span>
-                      <span v-else-if="event.images?.length">{{ event.images.map(cameraName).join(' + ') }}</span>
-                      <span v-else>No photo</span>
-                      <small>{{ systemTime(event.systemTimeMs) }} · Event {{ event.eventId.slice(0, 8) }}</small>
+                      <span v-else>{{ savedCameras(event) || (event.recording ? 'Clip ready about 30 seconds after the event' : 'No photo') }}</span>
+                      <span v-if="event.personAgeMs !== undefined">Person in frame {{ (event.personAgeMs / 1000).toFixed(1) }} s before motion</span>
+                      <span v-if="event.peakMg !== undefined">Measured acceleration change · {{ (event.peakMg / 1000).toFixed(2) }} g</span>
+                      <span v-if="event.vehicleAgeMs !== undefined">Vehicle in view {{ (event.vehicleAgeMs / 1000).toFixed(1) }} s earlier</span>
+                      <span v-if="event.approachAgeMs !== undefined && event.trigger !== 'approach'">Person appeared to approach {{ (event.approachAgeMs / 1000).toFixed(1) }} s earlier</span>
+                      <span v-if="event.nearSeconds">Person nearby · about {{ event.nearSeconds }} s</span>
+                      <small v-if="event.trigger === 'impact'">Motion measured · Cause unknown. Camera sightings do not confirm contact.</small>
+                      <small v-else-if="event.trigger === 'obstruction'">The view lost detail. Check lighting and visibility.</small>
+                      <small v-else-if="event.trigger">Camera estimate based on repeated sightings.</small>
+                      <div v-if="!bluetooth && rawClips(event).length" class="gx-actions">
+                        <span v-if="remote">Open Galaxy on the comma's network to save this clip.</span>
+                        <a v-else v-for="camera in rawClips(event)" :key="camera" class="gx-btn gx-btn--tonal gx-btn--sm" :href="clipUrl(event, camera)" :download="clipName(event, camera)"><i class="bi bi-download" aria-hidden="true"></i>Save {{ cameraName(camera) }} (raw H.264)</a>
+                      </div>
+                      <small>{{ systemTime(event.systemTimeMs) }} · {{ ago(event.systemTimeMs) }} · Event {{ event.eventId.slice(0, 8) }}</small>
                     </div>
                   </article>
                 </li>
@@ -245,14 +311,20 @@ export const SentryEventsPage = {
         </template>
       </section>
 
-      <section id="sentry-panel-settings" aria-label="Sentry settings">
-        <h3>Settings</h3>
-        <SettingsPage :mode="mode" :unauthorized="unauthorized" initial-page="sentry" title="" /></section>
+      <!-- Keep the settings heartbeat active on both tabs. -->
+      <section v-show="initialTab === 'settings'" id="sentry-panel-settings" aria-label="Sentry settings">
+        <SettingsPage :mode="mode" :unauthorized="unauthorized" initial-page="sentry" title="" @sentry-status="monitor = $event" />
+      </section>
 
-      <GxConfirmDialog v-if="pendingDelete" labelledby="sentry-delete-title" :title="pendingDelete.all ? 'Delete all Sentry events?' : 'Delete this ' + kinds[pendingDelete.kind].label.toLowerCase() + ' event?'"
-        :question="pendingDelete.all ? 'Every saved event and photo is removed. This cannot be undone.' : 'Its photos are removed. This cannot be undone.'"
-        :confirm-label="pendingDelete.all ? 'Delete all' : 'Delete'" @cancel="pendingDelete = null" @confirm="confirmDelete" />
-      <GxDialog v-if="expanded" labelledby="sentry-photo-title" class="gx-sentry-photo" @close="expanded = null">
+      <SentryPlayer v-if="playing" :key="playing.event.eventId" :event="playingEvent" :initial-camera="playing.camera" :title="label(playing.event)" :time="systemTime(playing.event.systemTimeMs)"
+        :remote="remote" :unauthorized="unauthorized" @close="playing = null" />
+      <GxConfirmDialog v-if="unprotect" labelledby="sentry-unprotect-title" title="Unprotect this event?"
+        question="Automatic cleanup and bulk deletion can remove its photos and clips." confirm-label="Unprotect"
+        @cancel="unprotect = null" @confirm="confirmUnprotect" />
+      <GxConfirmDialog v-if="pendingDelete" labelledby="sentry-delete-title" :title="pendingDelete.all ? 'Delete unprotected events?' : 'Delete this ' + kinds[pendingDelete.kind].label.toLowerCase() + ' event?'"
+        :question="pendingDelete.all ? 'Unprotected events, photos and clips will be removed permanently. Protected events stay saved.' : 'Its photos and clips are removed. This cannot be undone.'"
+        :confirm-label="pendingDelete.all ? 'Delete unprotected' : 'Delete'" @cancel="pendingDelete = null" @confirm="confirmDelete" />
+      <GxDialog v-if="expanded" labelledby="sentry-photo-title" class="gx-sentry-photo" persistent @close="expanded = null">
         <h3 id="sentry-photo-title">{{ kinds[expanded.event.kind].label }} · {{ systemTime(expanded.event.systemTimeMs) }}</h3>
         <div v-if="expanded.event.images.length > 1" class="gx-tabs gx-model-mode gx-segmented" role="group" aria-label="Camera">
           <button v-for="camera in expanded.event.images" :key="camera" type="button" :aria-pressed="expanded.camera === camera" @click="expanded.camera = camera">{{ cameraName(camera) }}</button></div>

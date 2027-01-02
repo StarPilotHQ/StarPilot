@@ -52,8 +52,10 @@ class CameraSnapshot:
           self.last_request[camera] = self.clock()
       if len(results) == len(cameras):
         return results
-      from openpilot.starpilot.galaxy.camera_request import request, boot_ns
+      from openpilot.starpilot.galaxy.camera_request import request, request_camera, boot_ns
       capture_started = self.clock()
+      for camera in cameras:
+        request_camera(camera)
       request()
       frame_after = boot_ns()
       for index, camera in enumerate(cameras):

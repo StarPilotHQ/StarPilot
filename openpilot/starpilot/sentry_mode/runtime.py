@@ -1,6 +1,6 @@
 """Default-off parked motion observation; hardwared and sensord retain ownership."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 import math
 import signal
 import threading
@@ -12,7 +12,8 @@ from openpilot.common.swaglog import cloudlog
 from openpilot.starpilot.parked_evidence import ParkedEvidence, RESUME_SKEW_NS, fresh_parked
 from openpilot.starpilot.power.offroad_preferences import read_saved as read_power, effective as effective_power
 from openpilot.starpilot.saved_source import read_saved
-from openpilot.starpilot.sentry_mode.policy import Inputs, MotionSample, SentryPolicy
+from openpilot.starpilot.sentry_mode.evidence import Jolt
+from openpilot.starpilot.sentry_mode.policy import Decision, Inputs, MotionSample, SentryPolicy
 from openpilot.starpilot.sentry_mode.preferences import read_preferences
 from openpilot.starpilot.sentry_mode.status import RuntimeStatus
 from openpilot.starpilot.sentry_mode.storage import StorageUnavailable
@@ -41,13 +42,20 @@ class SentryRuntime:
   def __init__(self, params: Params, messages: Any, *, mono_clock: Callable[[], int] = time.monotonic_ns,
                boot_clock: Callable[[], int] = boot_time_ns,
                record: Callable[[str, int, Callable[[], bool]], Any] | None = None, status: RuntimeStatus | None = None,
-               battery: Callable[[int, int], Any] | None = None, prewarm: Callable[[], Any] | None = None):
+               battery: Callable[[int, int], Any] | None = None, prewarm: Callable[[], Any] | None = None,
+               quiet_wifi: Callable[[Collection[str]], bool] = lambda networks: False):
     self.params, self.messages = params, messages
     self.mono_clock, self.boot_clock = mono_clock, boot_clock
+    self.live: Any = None
+    self.fast_socket = None
+    self.jolt = Jolt()
     self.record = record
     self.status = status
     self.battery = battery
     self.prewarm = prewarm
+    self.quiet_wifi = quiet_wifi
+    self.cooldown_from_ns: int | None = None
+    self.cooldown_alarm = False
     self.battery_low_since: int | None = None
     self.battery_warned = False
     self.policy = SentryPolicy()
@@ -167,11 +175,33 @@ class SentryRuntime:
             self.policy.arm_started is not None and self.policy.last_sample_time is not None and
             0 <= now_ns - self.last_sample_ns <= SAMPLE_TTL_NS)
 
+  def _fast_motion(self, enabled, now, threshold):
+    if not enabled:
+      if self.fast_socket is not None:
+        self.fast_socket = None
+        self.jolt = Jolt()
+      return None
+    from openpilot.cereal import messaging
+    if self.fast_socket is None:
+      self.fast_socket = messaging.sub_sock("accelerometer", conflate=False)
+    result = None
+    for msg in messaging.drain_sock(self.fast_socket):
+      if not msg.valid:
+        continue
+      sample = msg.accelerometer
+      if max(self.sensor_after_mono_ns, now - SAMPLE_TTL_NS) < sample.timestamp <= msg.logMonoTime <= now:
+        found = self.jolt.observe(sample.timestamp, sample.acceleration.v, threshold)
+        if found:
+          result = found
+    return result
+
   def tick(self) -> Any:
     self.messages.update(0)
     saved = read_preferences(self.params)
-    active = (saved.readable and saved.valid and
-              saved.preferences.enabled)
+    enabled = (saved.readable and saved.valid and
+               saved.preferences.enabled)
+    quiet = enabled and self.quiet_wifi(saved.preferences.quiet_wifi)
+    active = enabled and not quiet
     if saved.raw != self.saved_raw:
       self.policy = SentryPolicy(saved.preferences.settings)
       self.saved_raw = saved.raw
@@ -181,26 +211,85 @@ class SentryRuntime:
     sm = self.messages
     sample_pending = bool(not sm.updated["accelerometer"] and sm.seen["accelerometer"] and
                           sm.alive["accelerometer"] and sm.valid["accelerometer"])
-    decision = self.policy.update(now_ns / 1e9, Inputs(active, offroad, voltage_ok, fresh, ignition_off, sample, sample_pending))
+    stamp = self.last_sample_ns
+    inputs = Inputs(active, offroad, voltage_ok, fresh, ignition_off, sample, sample_pending)
+    live_enabled = active and saved.preferences.live and self.live is not None and not self.battery_warned
+    try:
+      peak = self._fast_motion(live_enabled and self.policy.arm_started is not None and offroad and ignition_off and fresh and voltage_ok,
+                               now_ns, saved.preferences.threshold)
+    except (OSError, RuntimeError, ValueError):
+      peak = None
+      self.fast_socket = None
+      self.jolt = Jolt()
+    decision = self.policy.update(now_ns / 1e9, inputs, jolt=peak is not None)
+    if quiet and decision.state == "disabled":
+      decision = Decision("paused_wifi")
+    if decision.impact and peak:
+      stamp = peak[0]
     expected_raw = saved.raw
+    if self.live is not None:
+      try:
+        self.live.preferences = saved.preferences
+        self.live.update(live_enabled and decision.state == "armed" and sm["deviceState"].thermalStatus.raw <= 1)
+      except Exception:
+        cloudlog.exception("Sentry Live lease unavailable")
+        self.live.until = 0
+        self.live.retry = self.boot_clock() + 10_000_000_000
     # Warm once per motion window, including a new window that resets the count.
-    if (self.prewarm is not None and self.policy.trigger_started is not None and
+    if (self.prewarm is not None and not live_enabled and self.policy.trigger_started is not None and
         self.policy.trigger_started != trigger_started and expected_raw is not None and
         self._permitted(expected_raw)):
       try:
         self.prewarm()
       except OSError:
         self._recording_state("unavailable")
-    if decision.event is not None and self.record is not None and expected_raw is not None and self._permitted(expected_raw):
+    visual = None
+    if live_enabled and self.live is not None and decision.state == "armed" and decision.event is None:
+      visual = self.live.next_alert(saved.preferences, now_ns)
+    cooldown_ns = saved.preferences.cooldown * 60 * 1_000_000_000
+    cooling = self.cooldown_from_ns is not None and now_ns - self.cooldown_from_ns < cooldown_ns
+    event = decision.event
+    if cooling:
+      # Bumps, a covered camera and the first repeated motion may be a break-in or a tow. None of them extends the cooldown.
+      if event == "warning" and not decision.impact or event == "alarm" and self.cooldown_alarm:
+        event = None
+      if visual and visual[0] != "obstruction":
+        visual = None
+    if (visual or event is not None) and self.record is not None and expected_raw is not None and self._permitted(expected_raw):
       try:
-        receipt = self.record(decision.event, now_ns, lambda: self._permitted(expected_raw))
+        def permitted():
+          return self._permitted(expected_raw)
+        receipt = None
+        if visual:
+          trigger, seen, jpeg = visual
+          receipt = self.live.record("warning", seen, permitted, trigger=trigger, jpeg=jpeg)
+        elif event is not None:
+          if live_enabled and self.live is not None:
+            receipt = self.live.record(event, stamp, permitted, trigger="impact" if decision.impact else None,
+                                       muted=decision.impact and not saved.preferences.impact, peak=peak[1] if decision.impact and peak else None)
+          if receipt is None:
+            receipt = self.record(event, now_ns, permitted)
+        if cooling:
+          self.cooldown_alarm |= event == "alarm"
+        elif visual or not decision.impact or saved.preferences.impact:  # a muted bump sent no alert
+          self.cooldown_from_ns, self.cooldown_alarm = now_ns, event == "alarm"
         self._recording_state("stored" if getattr(receipt, "durable", False) else "durability_unknown")
       except Exception:
         # No retry: storage may have published before its durability result failed.
         self._recording_state("unavailable")
-    self._battery_warning(active and offroad and ignition_off and fresh, now_ns)
+    self._battery_warning(enabled and offroad and ignition_off and fresh, now_ns)
     if self.status is not None:
-      self.status.publish(decision, saved.raw, self.recording_state, power=self.power)
+      extra: dict[str, Any] = {}
+      if active and saved.preferences.live and decision.state == "armed":
+        health = self.live.health() if self.live is not None else "Continuous capture unavailable"
+        if self.battery_warned:
+          health = "Continuous capture paused for low battery"
+        elif live_enabled and now_ns - self.jolt.last > SAMPLE_TTL_NS:
+          health += " · Fast motion samples unavailable"
+        extra["health"] = health
+      if self.live is not None:
+        extra["clips"] = self.live.recording()
+      self.status.publish(decision, saved.raw, self.recording_state, power=self.power, **extra)
     return decision
 
   def _battery_warning(self, parked: bool, now_ns: int) -> None:
@@ -225,6 +314,10 @@ class SentryRuntime:
         cloudlog.exception("sentry motion battery warning failed")
 
   def close(self) -> None:
+    getattr(self.quiet_wifi, "close", lambda: None)()
+    self._fast_motion(False, 0, 0)
+    if self.live:
+      self.live.close()
     for socket in getattr(self.messages, "sock", {}).values():
       close = getattr(socket, "close", None)
       if close is not None:
@@ -234,6 +327,7 @@ class SentryRuntime:
 def main() -> None:
   from openpilot.cereal import messaging
   from openpilot.starpilot.sentry_mode.storage import EventStore
+  from openpilot.starpilot.sentry_mode.wifi import QuietWifi
 
   stop = threading.Event()
   previous = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
@@ -251,7 +345,10 @@ def main() -> None:
     if recent_battery_warning(store.snapshot()["events"], time.time_ns()):
       return
     store.record("battery", time.monotonic_ns(), permitted=lambda: True, details={"voltage": voltage, "cutoff": cutoff})
-  runtime = SentryRuntime(Params(), messages, record=record, status=RuntimeStatus(), battery=battery, prewarm=prewarm_camera)
+  runtime = SentryRuntime(Params(), messages, record=record, status=RuntimeStatus(), battery=battery, prewarm=prewarm_camera,
+                          quiet_wifi=QuietWifi())
+  from openpilot.starpilot.sentry_mode.live import Live
+  runtime.live = Live(store)
   try:
     while not stop.is_set():
       started = time.monotonic()

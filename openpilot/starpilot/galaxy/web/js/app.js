@@ -121,6 +121,7 @@ createApp({
       const target = route.path === "/model_laboratory" ? "galaxy.models" : "galaxy." + (route.path.split("/")[1] || "home")
       return moduleSurfaces.value.includes(target) ? target : ""
     },
+    sentryPage() { return ["/cameras/events", "/cameras/sentry-settings", "/controls/page/sentry"].includes(route.path) },
     visibleTools() { return state.tools.filter(tool => tool.visibility !== "authenticated" ||
       (state.monitorMode === "local" && authState.status === "authenticated")).sort((a, b) =>
         Number(a.path === "/galaxy") - Number(b.path === "/galaxy")) },
@@ -333,7 +334,7 @@ createApp({
           <li v-for="crumb in breadcrumbs" :key="crumb.path"><span v-if="crumb.current" class="gx-breadcrumbs__current" aria-current="page">{{ crumb.name }}</span><button v-else type="button" class="gx-breadcrumbs__link" @click="go(crumb.path)">{{ crumb.name }}</button></li>
         </ol></nav>
         <div class="gx-route-stage">
-        <Transition name="gx-route" @before-enter="setPageActive($event, true)" @before-leave="setPageActive($event, false)"><div class="gx-route" :key="isActive('/recordings') ? '/recordings' : route.path.startsWith('/navigation') ? '/navigation' : route.path">
+        <Transition name="gx-route" @before-enter="setPageActive($event, true)" @before-leave="setPageActive($event, false)"><div class="gx-route" :key="isActive('/recordings') ? '/recordings' : route.path.startsWith('/navigation') ? '/navigation' : sentryPage ? '/cameras/events' : route.path">
         <template v-if="state.loading && !state.error"></template>
         <GxNotice v-else-if="state.error" tone="danger">{{ state.error }}</GxNotice>
         <section v-else-if="state.monitorMode === 'local' && authState.status !== 'authenticated'" class="gx-card gx-auth gx-card--flush-header" aria-label="Galaxy sign in">
@@ -349,7 +350,7 @@ createApp({
         <GxNotice v-else-if="state.pageError" tone="danger">{{ state.pageError }} <template #actions><button class="gx-btn" @click="reloadPage">Reload page</button></template></GxNotice>
         <Home v-else-if="route.path === '/'" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" :destinations="destinations" @customize="state.customize = 'home'" />
         <LocalRecordingsPage v-else-if="isActive('/recordings')" :mode="state.monitorMode" :remote="!authState.localAccess" :unauthorized="sessionExpired" :route-path="route.path" :go="go" />
-        <SentryEventsPage v-else-if="['/cameras/events', '/cameras/sentry-settings', '/controls/page/sentry'].includes(route.path)" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" :initial-tab="route.path === '/cameras/events' ? 'events' : 'settings'" />
+        <SentryEventsPage v-else-if="sentryPage" :mode="state.monitorMode" :remote="!authState.localAccess" :unauthorized="sessionExpired" :go="go" :initial-tab="route.path === '/cameras/events' ? 'events' : 'settings'" />
         <PipPage v-else-if="['/cameras/pip', '/controls/page/pip'].includes(route.path)" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />
         <LiveCameraPage v-else-if="route.path === '/cameras/live'" :mode="state.monitorMode" :unauthorized="sessionExpired" />
         <VasmPage v-else-if="['/cameras/vasm', '/controls/page/vasm'].includes(route.path)" :mode="state.monitorMode" :unauthorized="sessionExpired" :go="go" />

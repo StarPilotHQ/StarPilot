@@ -13,7 +13,10 @@ class TestPreferences(unittest.TestCase):
   def test_codec_requires_exact_finite_document(self):
     value = Preferences(True, Settings(0.04, 1.0))
     self.assertEqual(decode(encode(value)), value)
+    assert b'"live"' not in encode(value)
+    assert decode(encode(Preferences(True, live=True))) == Preferences(True, live=True)
     corrupt = (
+      b'{"version":1,"enabled":true,"sensitivity":0.04,"warningTimeSeconds":1,"live":1}',
       b'{}', b'{"version":1,"enabled":true,"sensitivity":0.04,"warningTimeSeconds":1,"extra":0}',
       b'{"version":1,"enabled":true,"enabled":false,"sensitivity":0.04,"warningTimeSeconds":1}',
       b'{"version":1,"enabled":true,"sensitivity":NaN,"warningTimeSeconds":1}',

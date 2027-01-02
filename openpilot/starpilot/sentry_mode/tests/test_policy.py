@@ -50,6 +50,28 @@ def test_frozen_arming_warning_and_alarm_numeric_sequence():
   assert policy.update(120.2, active(motion(120.2, 10.0))).event is None
 
 
+def test_scattered_shakes_from_passing_cars_never_add_up_to_an_event():
+  policy = SentryPolicy()
+  armed(policy)
+  z = 9.8
+  for tenth in range(901, 2701):
+    if tenth % 10 < 3:  # Three shakes a second, enough for 180 a minute.
+      z = 9.9 if z == 9.8 else 9.8
+    assert policy.update(tenth / 10, active(motion(tenth / 10, z))).event is None
+  assert policy.trigger_count > 25
+
+
+def test_steady_shaking_warns_after_the_warning_time_then_escalates():
+  policy = SentryPolicy()
+  armed(policy)
+  events = {}
+  for tenth in range(901, 1300):
+    event = policy.update(tenth / 10, active(motion(tenth / 10, 9.9 if tenth % 2 else 9.8))).event
+    if event:
+      events[event] = tenth / 10
+  assert events == {"warning": 91.0, "alarm": 120.1}
+
+
 def test_duplicate_stale_invalid_and_out_of_order_samples_do_not_accumulate():
   policy = SentryPolicy(Settings(sensitivity=0.1, warning_time_seconds=0.2))
   armed(policy)

@@ -53,6 +53,12 @@ def _capture(camera, started, *, states, client_factory, clock):
   deadline = started + (CAPTURE_TIMEOUT_SECONDS[camera] - 2) * 1_000_000_000
   wide_ready_after = None
   while clock() < deadline:
+    if not client.is_connected():
+      # camerad restarts when this camera was off.
+      if not client.connect(False):
+        time.sleep(.1)
+        continue
+      connected = clock()
     frame = client.recv(timeout_ms=100)
     now = clock()
     if now >= deadline:
