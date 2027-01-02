@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
-  "upstream_commit": "ad4c9cdf1857034bb06c12e4b0cfba093e6ae3d6",
-  "opendbc_commit": "35f7e0813462607ef1d703e52313e7571e31405d",
+  "upstream_commit": "df68acc52d5acbe3cebcd71ff9e20e4064ca56b8",
+  "opendbc_commit": "0f11193e0e7ee83e6ab190f896a1c563fd9b0c50",
   "unchanged_schemas": {
     "openpilot/cereal/deprecated.capnp": "b3aa5c13de40001ed7376cef858500fb003f7698f96131cd0db18d878fa1af0d",
     "openpilot/cereal/include/c++.capnp": "fb306076cd38c27af1aed20fac6395e9a46fbe5b5df6a248b5f1b6845a079c44",
@@ -9,7 +9,7 @@
     "opendbc_repo/opendbc/car/include/c++.capnp": "fb306076cd38c27af1aed20fac6395e9a46fbe5b5df6a248b5f1b6845a079c44",
     "opendbc_repo/opendbc/car/rlog.capnp": "76331a09f36764d08228ba1ed6c03419cc8cdfcc797db98c4d56fab52a6ac050"
   },
-  "log_sha256": "eb2ba031eb77c0c66ab90455c496e3139701e21d764dc94dcf864fe26a33cb34",
+  "log_sha256": "a8441c78e287de1785b41efb7f2b0d81647b5529898c4d1db0dd5db721189e6d",
   "custom_header": "using Cxx = import \"/include/c++.capnp\";\n$Cxx.namespace(\"cereal\");\nusing Car = import \"/car.capnp\";\n\n@0xb526ba661d550a59;\n\n# custom.capnp: a home for empty structs reserved for custom forks\n# These structs are guaranteed to remain reserved and empty in mainline\n# cereal, so use these if you want custom events in your fork.\n\n# DO rename the structs\n# DON'T change the identifier (e.g. @0x81c2f05a394cf4af)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n# Automatic FLM adds children only to existing reserved fork carriers.\n# All evidence clocks are explicitly MONOTONIC; default/version0 is invalid.\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n# Live tracking trials are a separate protocol, never ReplayValidation.\n\n\n\n\n\n\n\n\n",
   "historical_empty_slots": [],
   "historical_restored": {
@@ -197,7 +197,11 @@
   "reviewed_enum_additions": {
     "opendbc_repo/opendbc/car/car.capnp": {
       "enum": "SafetyModel",
-      "fields": ["teslaPreap @39;", "leapmotor @40;"]
+      "fields": [
+        "teslaPreap @39;",
+        "leapmotor @40;",
+        "gwm @41;"
+      ]
     }
   },
   "reviewed_payload_children": {
@@ -378,10 +382,11 @@
     "reason": "Review the already shipped Global FLM Auto Learn payload children and reserved Event @112 carrier. Existing upstream schemas, type IDs, field ordinals and exact helper bodies remain pinned."
   },
   "log_reference": {
-    "validated_fork_baseline_commit": "aa397cad544b52f27f1bf0364ac476c360adb44d",
-    "validated_baseline_sha256": "4036fc4a3e653d877eee57a902fe59776dca607d95c17d29ca46b0db4c9313d9",
+    "validated_fork_baseline_commit": "04fa823e7df9cd678903cbefcc5f0856e4d6d920",
+    "validated_baseline_sha256": "e0d8548e57487c3cf939a0270dd2dc5b644e763072245f379aea6770f52c6773",
     "upstream_patch_commits": [
-      "e3761688184285e2ba960da4184b2b5beceed4d6"
+      "e04c08d367408d9aebd3c1765d3c1efd10fc3d02",
+      "35fc117c47688b2c4d1a97da39f613fe79693b45"
     ]
   }
 }
