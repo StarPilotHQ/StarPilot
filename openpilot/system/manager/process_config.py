@@ -93,11 +93,11 @@ def vision_slc_development(started: bool, params: Params, CP: car.CarParams) -> 
 
 
 def small_nav_loaded() -> bool:
-  from openpilot.starpilot.models.catalog import SMALL_NAV
+  from openpilot.starpilot.models.nav_models import NAV_MODELS
   from openpilot.starpilot.models.receipt import read_receipt
 
   load = read_receipt()
-  return load is not None and load.model_id == SMALL_NAV
+  return load is not None and load.model_id in NAV_MODELS
 
 
 def nav_model(started: bool, params: Params, CP: car.CarParams) -> bool:

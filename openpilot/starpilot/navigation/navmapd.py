@@ -208,7 +208,8 @@ def main():
             if note is None:
               break
             if len(note) == feed.APPLIED_HEADER.size:
-              recorder.model_frame(*feed.APPLIED_HEADER.unpack(note)[1:])
+              _, given, _, age_ms = feed.APPLIED_HEADER.unpack(note)
+              recorder.model_frame(given, age_ms)
           load = None if recorder.started else read_receipt()
           recorder.tick(seen, nav, now_ns, load.model_id if load is not None else '')
       rate.keep_time()

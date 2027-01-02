@@ -5,7 +5,7 @@ import time
 
 import numpy as np
 
-from openpilot.starpilot.models.nav_models import NAV_MODELS
+from openpilot.starpilot.models.nav_models import NAV_MODELS, STEERING_ONLY
 
 ENDPOINT = 'navModelInputs'
 PARAM = 'NavAutoDrive'
@@ -19,7 +19,7 @@ AROUND_CAR_NUMBERS = 45
 AROUND_CAR_PACKET_SIZE = HEADER.size + AROUND_CAR_NUMBERS * 4 + 3 * SIZE * SIZE
 MAP_AGE_NS = 500_000_000
 APPLIED = 'navModelApplied'
-APPLIED_HEADER = struct.Struct('<Q?H')  # monotonic ns of the model frame, map given to it, age of that map in ms
+APPLIED_HEADER = struct.Struct('<Q??H')  # monotonic ns of the model frame, map given to it, it slows for turns itself, age of that map in ms
 APPLIED_AGE_NS = 200_000_000
 MANEUVER_AGE_NS = 2_000_000_000
 NAV_AGE_NS = MANEUVER_AGE_NS - MAP_AGE_NS  # what goes into a packet stays under the limit while the packet is held
@@ -151,13 +151,13 @@ class ModelFeed:
     if self.applied is not None:
       try:
         age = (now_ns - HEADER.unpack_from(self.packet)[0]) // 1_000_000 if image is not None else 0
-        self.applied.send(APPLIED_HEADER.pack(now_ns, image is not None, min(max(age, 0), 65535)))
+        self.applied.send(APPLIED_HEADER.pack(now_ns, image is not None, getattr(model, 'model_id', '') not in STEERING_ONLY, min(max(age, 0), 65535)))
       except Exception:
         pass
 
 
 class PlanFeed:
-  """plannerd's side: whether the model was given a route map on its latest frame."""
+  """plannerd's side: whether the model slows for the route map it was given on its latest frame."""
 
   def __init__(self, sock):
     self.sock = sock
@@ -177,7 +177,8 @@ class PlanFeed:
     try:
       note = self.sock.receive(non_blocking=True)
       if note is not None:
-        self.stamp, self.valid = APPLIED_HEADER.unpack(note)[:2] if len(note) == APPLIED_HEADER.size else (0, False)
+        self.stamp, given, slows, _ = APPLIED_HEADER.unpack(note) if len(note) == APPLIED_HEADER.size else (0, False, False, 0)
+        self.valid = given and slows
     except Exception:
       self.valid = False
     now_ns = time.monotonic_ns() if now_ns is None else now_ns

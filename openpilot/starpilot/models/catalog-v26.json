@@ -1315,6 +1315,71 @@
       },
       "source_url": "https://github.com/commaai/openpilot/commit/e3d0bb02b92dbf1b72b6d209975121ea6f195f36",
       "version": "v16"
+    },
+    {
+      "artifact_chunk_count": 0,
+      "artifact_format": "tinygrad_single_v1_arena",
+      "artifact_sha256": "023aa1a6a28f0c635f084e628d281e44b299ce9f38847aee7979733ac1c0ee8f",
+      "artifact_size": 123666011,
+      "community_favorite": false,
+      "id": "spz_polaris_nav1",
+      "model_lab_eligible": false,
+      "model_size": "small",
+      "name": "Polaris Nav Test 1",
+      "released": "2027-01-02",
+      "series": "Polaris Series",
+      "version": "v16",
+      "source_sha256": {
+        "spz_polaris_nav1_driving_supercombo.onnx": "adfc127d53e7b51fd5f84c6c232d2844fd4379ed98a3d3b8380acc6866056a28"
+      },
+      "personality_inputs": [
+        {
+          "id": "longitudinal",
+          "name": "Longitudinal Version",
+          "input": "longitudinal_personality",
+          "options": [
+            {
+              "id": "light_speed_2",
+              "name": "Light Speed 2",
+              "value": [
+                1,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "light_speed",
+              "name": "Light Speed",
+              "value": [
+                0,
+                1,
+                0
+              ]
+            },
+            {
+              "id": "fairy_tale_v1_1",
+              "name": "Fairy Tale V1.1",
+              "value": [
+                0,
+                0,
+                1
+              ]
+            }
+          ],
+          "personalities": {
+            "aggressive": "light_speed_2",
+            "standard": "light_speed",
+            "relaxed": "light_speed",
+            "traffic": "light_speed_2"
+          }
+        }
+      ],
+      "native_artifact": {
+        "artifact_format": "sunny_plan_qcom_v1",
+        "artifact_sha256": "8e7e0d5971b00c670c8ae1ef2cdf59fe84d98d9c9a4a52a591532e0f9c34521c",
+        "artifact_size": 116557639,
+        "artifact_chunk_count": 0
+      }
     }
   ]
 }

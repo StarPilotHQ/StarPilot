@@ -170,7 +170,7 @@ def test_model_feed_reports_each_frame_to_the_planner():
   assert not plan.live(NOW)
 
   inputs.fill(model, {}, np.ones(8, np.float32), NOW + 40_000_001)
-  assert feed.APPLIED_HEADER.unpack(notes.sent[0]) == (NOW + 40_000_001, True, 40)
+  assert feed.APPLIED_HEADER.unpack(notes.sent[0]) == (NOW + 40_000_001, True, True, 40)
   assert plan.live(NOW + 40_000_001) and plan.live(NOW + 40_000_001 + feed.APPLIED_AGE_NS)
   assert not plan.live(NOW + 40_000_002 + feed.APPLIED_AGE_NS) and not plan.live(NOW)
 
@@ -196,6 +196,19 @@ def test_model_feed_reports_each_frame_to_the_planner():
   assert filled['nav_map'] is image or (filled['nav_map'] == 128).all()
 
 
+def test_a_steering_only_model_keeps_the_rule_turn_speed():
+  from openpilot.starpilot.models.nav_models import NAV_MODELS, STEERING_ONLY
+  image, vector = np.full((feed.SIZE, feed.SIZE), 128, np.uint8), np.zeros(feed.COMMANDS + 1, np.float32)
+  assert STEERING_ONLY < NAV_MODELS
+  for model_id in NAV_MODELS:
+    notes = Notes()
+    plan = feed.PlanFeed(notes)
+    model = NS(model_id=model_id, npy={'nav_map': np.zeros((1, 1, feed.SIZE, feed.SIZE)), 'navigation': None})
+    inputs = feed.ModelFeed(Sock(feed.encode(NOW, image, vector)), notes)
+    inputs.fill(model, {}, np.ones(8, np.float32), NOW)
+    assert inputs.map_given and plan.live(NOW) is (model_id not in STEERING_ONLY)
+
+
 def test_plan_feed_drops_guidance_on_bad_input():
   class Failing:
     def __init__(self, *notes):
@@ -207,7 +220,7 @@ def test_plan_feed_drops_guidance_on_bad_input():
         raise note
       return note
 
-  good = feed.APPLIED_HEADER.pack(NOW, True, 40)
+  good = feed.APPLIED_HEADER.pack(NOW, True, True, 40)
   plan = feed.PlanFeed(Failing(good, OSError(), None, good, b'short', None))
   assert plan.live(NOW)
   assert not plan.live(NOW)
@@ -219,7 +232,7 @@ def test_plan_feed_drops_guidance_on_bad_input():
 
 def test_plan_feed_rejects_a_note_of_another_format():
   import struct
-  current, legacy = feed.APPLIED_HEADER.pack(NOW, True, 40), struct.pack('<Q?', NOW, True)
+  current, legacy = feed.APPLIED_HEADER.pack(NOW, True, True, 40), struct.pack('<Q?H', NOW, True, 40)
   plan = feed.PlanFeed(Sock(current, legacy))
   assert plan.live(NOW) and not plan.live(NOW) and not plan.live(NOW)
 
@@ -360,7 +373,7 @@ def test_small_nav_needs_no_chestnut(monkeypatch):
   params = Params()
   params.put_bool(feed.PARAM, True, block=True)
   params.put_bool('ChestnutActive', False, block=True)
-  for model_id, expected in (('small-nav', True), ('ch3', False)):
+  for model_id, expected in (('small-nav', True), ('spz_polaris_nav1', True), ('ch3', False)):
     monkeypatch.setattr(receipt, 'read_receipt', lambda model_id=model_id: NS(model_id=model_id))
     assert nav_model(True, params, None) is expected
   monkeypatch.setattr(receipt, 'read_receipt', lambda: NS(model_id='small-nav'))
