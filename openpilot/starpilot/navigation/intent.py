@@ -19,6 +19,7 @@ NAVIGATION_CATCH_UP_BRAKE_MAGNITUDE = 1.5
 TARGET_MPH = {'uturn': 5., 'sharpLeft': 10., 'sharpRight': 10., 'left': 14., 'right': 14.}
 # A model that is being fed the route slows for the turn itself; these only catch a turn it missed.
 MODEL_GUIDED_MPH = TARGET_MPH | {'sharpLeft': 14., 'sharpRight': 14., 'left': 20., 'right': 20.}
+TURN_LATERAL_ACCEL = {'HYUNDAI_IONIQ_5_PE': 2.}
 LEFT, RIGHT = ('left', 'sharpLeft'), ('right', 'sharpRight')
 BRANCHES = ('fork', 'off ramp', 'on ramp', 'ramp', 'exit')
 KEEP_DISTANCE_M = 300.
@@ -223,7 +224,8 @@ def route_side_curvature(model, direction: int) -> float | None:
 
 def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT_SLOWDOWN_PERCENT, *,
                traveled: float = 0., distance: float | None = None,
-               auto_drive: bool = False, model=None, model_guided: bool = False, torque_hold: bool = False) -> float | None:
+               auto_drive: bool = False, model=None, model_guided: bool = False, torque_hold: bool = False,
+               lateral_accel: float | None = None) -> float | None:
   target = turn_target(maneuver, min_steer_speed, auto_drive=auto_drive, model_guided=model_guided)
   distance = maneuver.distanceMeters if distance is None else distance
   if target is None or not math.isfinite(distance) or distance < 0:
@@ -233,7 +235,7 @@ def turn_speed(maneuver, min_steer_speed: float, slowdown_percent: int = DEFAULT
     from openpilot.starpilot.longitudinal.corolla_turn_speed import MAX_LATERAL_ACCEL, MIN_CURVATURE, holdable_speed
     curvature = route_side_curvature(model, direction)
     if curvature is not None and curvature >= MIN_CURVATURE:
-      holdable = holdable_speed(curvature, MAX_LATERAL_ACCEL) if torque_hold else math.sqrt(MAX_LATERAL_ACCEL / curvature)
+      holdable = holdable_speed(curvature, MAX_LATERAL_ACCEL) if torque_hold else math.sqrt((lateral_accel or MAX_LATERAL_ACCEL) / curvature)
       target = max(min_steer_speed, min(target, holdable))
   approach_decel, settling_distance = approach_profile(maneuver)
   if valid_slowdown_percent(slowdown_percent) and slowdown_percent != DEFAULT_SLOWDOWN_PERCENT:
@@ -286,7 +288,8 @@ def cruise_ceiling(sm, CP, now_ns: int, cruise_mps: float, *, slowdown_percent: 
       continue
     distance = instruction_distance(nav, instruction, cs.vEgo, now_ns) if phone else None
     target = turn_speed(instruction, max(minimum, 0.), slowdown_percent, traveled=traveled, distance=distance,
-                        auto_drive=auto_drive, model=turn_model, model_guided=model_guided, torque_hold=corolla_routing(CP))
+                        auto_drive=auto_drive, model=turn_model, model_guided=model_guided, torque_hold=corolla_routing(CP),
+                        lateral_accel=TURN_LATERAL_ACCEL.get(getattr(CP, 'carFingerprint', None)))
     if target is not None and kind_of(instruction) == 'arrive' and instruction.maneuverModifier != 'uturn':
       target = max(target, cs.vEgo - arrive_brake(cs.vEgo, (instruction.distanceMeters if distance is None else distance) - traveled))
     if target is not None and target + .25 < cruise_mps and (ceiling is None or target < ceiling):

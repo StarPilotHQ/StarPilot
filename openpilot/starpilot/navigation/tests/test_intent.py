@@ -581,6 +581,21 @@ def test_auto_drive_route_turn_slows_to_holdable_speed(sm, corolla, monkeypatch)
   assert cruise_ceiling(sm, CP, NOW, 30., auto_drive=True) == pytest.approx(14 * CV.MPH_TO_MS)
 
 
+@pytest.mark.parametrize('yaw_rate,ordinary,ioniq', [(.25, 20., 20.), (.3, 20., 18.3), (.4, 17.7, 15.8), (.6, 14.4, 12.9)])
+def test_ioniq_5_pe_slows_further_for_a_routed_turn_its_steering_cannot_hold(sm, monkeypatch, yaw_rate, ordinary, ioniq):
+  from openpilot.selfdrive.modeld.constants import ModelConstants
+  monkeypatch.setattr('openpilot.starpilot.navigation.intent.route_capable', lambda cp: True)
+  nav = sm['starpilotNavigation'].navigation
+  nav.instruction = NS(maneuverType='turn', maneuverModifier='right', distanceMeters=5.)
+  nav.nextManeuver = NS(maneuverType='', maneuverModifier='', distanceMeters=0.)
+  sm['modelV2'] = NS(velocity=NS(x=[10.] * ModelConstants.IDX_N), orientationRate=NS(z=[-yaw_rate] * ModelConstants.IDX_N))
+  sm.logMonoTime['modelV2'] = NOW
+  sm.valid['modelV2'] = sm.alive['modelV2'] = True
+  for fingerprint, mph in (('HYUNDAI_IONIQ_5', ordinary), ('HYUNDAI_IONIQ_5_PE', ioniq)):
+    cp = NS(**vars(CP) | {'carFingerprint': fingerprint})
+    assert cruise_ceiling(sm, cp, NOW, 30., auto_drive=True, model_guided=True) == pytest.approx(mph * CV.MPH_TO_MS, abs=.05)
+
+
 @pytest.mark.parametrize('distance,turn,signal,oncoming,guided,expected', [
   (150., 'left', 'left', -1, False, True), (60., 'left', 'left', -1, False, True), (151., 'left', 'left', -1, False, False),
   (100., 'left', 'left', -1, True, True), (100., 'slightLeft', 'left', -1, False, True), (100., 'sharpLeft', 'left', -1, True, True),
