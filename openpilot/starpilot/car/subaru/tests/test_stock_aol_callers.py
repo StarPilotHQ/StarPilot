@@ -548,9 +548,11 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
           elif elapsed < (201 if crank == 'gap' else 198):
             assert not row['cardLatch'] and not row['intent'], row
             if elapsed == 200:
+              assert order is not None, row
               assert row['armed'] and order['plan'] == (1, 0, 1), row
             if elapsed == 190:
               assert 'locationdTemporaryError' in row['events'] and row['fault'] == 'availabilityPause', row
+              assert order is not None, row
               assert row['armed'] and order['heartbeat'] and order['plan'] == (1, 0, 1), row
           else:
             assert row['cardLatch'] and row['armed'], row
