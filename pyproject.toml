@@ -95,6 +95,7 @@ vendored = [
   "rednose",
   "teleoprtc",
   "tinygrad",
+  "tinygrad[mesa] ; platform_machine == 'aarch64'",
 ]
 
 [project.urls]

@@ -1,6 +1,10 @@
 version = 1
 revision = 5
 requires-python = ">=3.12.3, <3.13"
+resolution-markers = [
+    "platform_machine == 'aarch64'",
+    "platform_machine != 'aarch64'",
+]
 
 [manifest]
 overrides = [{ name = "opendbc", editable = "opendbc_repo" }]
@@ -798,6 +802,7 @@ vendored = [
     { name = "rednose" },
     { name = "teleoprtc" },
     { name = "tinygrad" },
+    { name = "tinygrad", extra = ["mesa"], marker = "platform_machine == 'aarch64'" },
 ]
 
 [package.dev-dependencies]
@@ -828,13 +833,13 @@ requires-dist = [
     { name = "comma-deps-zstd" },
     { name = "coverage", marker = "extra == 'testing'" },
     { name = "cppcheck", marker = "extra == 'safety'", git = "https://github.com/commaai/dependencies.git?subdirectory=cppcheck&rev=b7253ddb101ed6add04fc2a2ce0688d5e21a55ee" },
+    { name = "cython", marker = "extra == 'vendored'" },
     { name = "gcovr", marker = "extra == 'safety'", specifier = "==8.6" },
     { name = "inputs" },
     { name = "jeepney" },
     { name = "jetlink", marker = "extra == 'vendored'", editable = "jetlink_repo" },
     { name = "matplotlib", marker = "extra == 'tools'" },
     { name = "msgq-ipc", extras = ["build"], marker = "extra == 'vendored'", virtual = "msgq_repo" },
-    { name = "cython", marker = "extra == 'vendored'" },
     { name = "nanobind", marker = "extra == 'vendored'", specifier = "==3.1.0" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "opendbc", marker = "extra == 'vendored'", editable = "opendbc_repo" },
@@ -855,6 +860,7 @@ requires-dist = [
     { name = "sounddevice" },
     { name = "teleoprtc", marker = "extra == 'vendored'", editable = "teleoprtc_repo" },
     { name = "tinygrad", marker = "extra == 'vendored'", editable = "tinygrad_repo" },
+    { name = "tinygrad", extras = ["mesa"], marker = "platform_machine == 'aarch64' and extra == 'vendored'", editable = "tinygrad_repo" },
     { name = "tqdm" },
     { name = "tree-sitter", marker = "extra == 'safety'", specifier = "==0.26.0" },
     { name = "tree-sitter-c", marker = "extra == 'safety'", specifier = "==0.24.2" },
@@ -1266,6 +1272,11 @@ name = "tinygrad"
 version = "0.14.0"
 source = { editable = "tinygrad_repo" }
 
+[package.optional-dependencies]
+mesa = [
+    { name = "tinymesa" },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "black", marker = "extra == 'docs'" },
@@ -1320,6 +1331,14 @@ requires-dist = [
     { name = "z3-solver", marker = "extra == 'testing-minimal'", specifier = "==5.1.0.0" },
 ]
 provides-extras = ["linting", "testing-minimal", "testing-unit", "testing", "docs", "mesa", "autogen"]
+
+[[package]]
+name = "tinymesa"
+version = "25.2.7.2"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/98/ef/3e0fa4662ba3cc27d5d58669f048625f9f9267933db0ba64cf0094f38376/tinymesa-25.2.7.2-py3-none-manylinux_2_32_aarch64.whl", hash = "sha256:778104a1372229778eed33c271249484733837fdfe662b43c228fef2a5ce1fa3", size = 40832772, upload-time = "2026-07-02T21:51:13.073Z" },
+]
 
 [[package]]
 name = "tqdm"
