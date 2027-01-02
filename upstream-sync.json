@@ -2,7 +2,7 @@
   "schema_version": 1,
   "upstream": {
     "url": "https://github.com/commaai/openpilot.git",
-    "commit": "8acf04083f23506c550aec6d19a8725c7c90a737"
+    "commit": "df68acc52d5acbe3cebcd71ff9e20e4064ca56b8"
   },
   "dependencies": [
     {
@@ -15,8 +15,8 @@
     {
       "path": "opendbc_repo",
       "url": "https://github.com/commaai/opendbc.git",
-      "commit": "ce427b03595e80012776e4db1b6a8ae69adcf91b",
-      "tree": "da1a156b6b549bbe39350d71869bb5d52bb51b4a",
+      "commit": "0f11193e0e7ee83e6ab190f896a1c563fd9b0c50",
+      "tree": "77952057b2cd90498bae5bad3f77835efdbdc772",
       "exclude": []
     },
     {
