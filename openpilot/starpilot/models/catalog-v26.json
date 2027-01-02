@@ -1302,18 +1302,18 @@
     {
       "artifact_chunk_count": 0,
       "artifact_format": "tinygrad_native_de04bef6",
-      "artifact_sha256": "7896bfb55abc03a9627a70b8884cfd2b989d75aabe092195a22c60270bd73ff2",
+      "artifact_sha256": "dcada628a6b2e2bca22082fceb084aa61658400ee3c2711be2f740af9a133bb6",
       "artifact_size": 81503778,
       "community_favorite": false,
       "id": "small-nav",
       "model_size": "small",
       "name": "Small Nav",
-      "released": "2026-12-28",
+      "released": "2026-12-29",
       "series": "OP Series",
       "source_sha256": {
-        "driving_supercombo.onnx": "e083f4a859c8ac74e922298a31b63a0a49e70fee5e3d9248ecd6d812f9e6e2df"
+        "driving_supercombo.onnx": "d9ae17dc44f6bc2984085a7c9f50b309b891061bcdcad4596e0aa68aa7e737f9"
       },
-      "source_url": "https://github.com/commaai/openpilot/commit/ab26d9ec5266d916b8c0ef6266b71b5d2ce4efda",
+      "source_url": "https://github.com/commaai/openpilot/commit/e3d0bb02b92dbf1b72b6d209975121ea6f195f36",
       "version": "v16"
     }
   ]
