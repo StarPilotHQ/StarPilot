@@ -1143,6 +1143,19 @@ class SelfdriveD:
     return (supported and len(cp.safetyConfigs) == 1 and profile_word(cp.safetyConfigs[0].safetyParam) in (2, 3) and
             qualified(cp, marked_only=True))
 
+  def lightning_deadline_supported(self):
+    return self.CP.carFingerprint == 'FORD_F_150_LIGHTNING_MK1' and self.ford_source_deadline_supported()
+
+  def lightning_cruise_already_off(self, CS):
+    if not self.lightning_deadline_supported():
+      return False
+    samples = ((self.CS_prev, True), (CS, True), *getattr(self, 'car_state_samples', ()))
+    return (not self.enabled and not self.active and
+            not CS.cruiseState.enabled and not CS.regenBraking and not (CS.gasPressed and CS.brakePressed) and
+            all(valid and not sample.buttonEvents and not sample.regenBraking and
+                sample.cruiseState.enabled == CS.cruiseState.enabled and sample.cruiseState.available == CS.cruiseState.available and
+                sample.gasPressed == CS.gasPressed and sample.brakePressed == CS.brakePressed for sample, valid in samples))
+
   def source_deadline_deferral_supported(self):
     from openpilot.starpilot.car.hyundai.aol import source_deadline_supported
     from openpilot.starpilot.car.toyota.aol import qualified as qualified_toyota
@@ -1224,18 +1237,24 @@ class SelfdriveD:
     intent = getattr(self, 'aol_last_intent', None)
     previous_native = getattr(self, 'aol_published_input_native', None)
     held_brake, held_gas = self.held_axis_override_wait(CS, proof, now_ns) if final_held_override else (False, False)
+    arming = bool(final_held_override and proof is None and self.lightning_deadline_supported())
+    if arming:
+      proof, previous_native = getattr(self, 'aol_published_arming', None) or (None, None)
+    lightning_off = final_held_override and self.lightning_cruise_already_off(CS)
     from opendbc.car.hyundai.canfd_stock_aol import qualified as qualified_stock_hkg
     from opendbc.car.hyundai.canfd_angle_aol import qualified as qualified_angle_aol
     stock_cruise_off = bool(proof is not None and proof[8] and not proof[9] and
       not self.enabled and not self.active and not CS.cruiseState.enabled and
       (qualified_stock_hkg(self.CP, marked_only=True) or
        (self.ford_source_deadline_supported() and (held_brake or held_gas)) or
+       lightning_off and not CS.brakePressed and not CS.gasPressed or
        qualified_angle_aol(self.CP, marked_only=True) and self.CP.pcmCruise and not self.CP.openpilotLongitudinalControl or
        self.factory_non_scc_cruise_already_off(CS, proof)) and
       EventName.pcmDisable in self.events_prev and self.events.names == self.events_prev)
     user_disable = any(event.userDisable and
       not (held_brake and event.name == EventName.pedalPressed) and
-      not (stock_cruise_off and event.name == EventName.pcmDisable) for event in self.events.to_msg())
+      not (stock_cruise_off and (event.name == EventName.pcmDisable or
+        lightning_off and not CS.cruiseState.available and event.name == EventName.wrongCarMode)) for event in self.events.to_msg())
     if (proof is None or companion is None or intent is None or previous_native is None or
         self.aol_authority_lost or
         user_disable or any(self.events.contains(kind) for kind in (ET.SOFT_DISABLE, ET.IMMEDIATE_DISABLE)) or
@@ -1251,8 +1270,10 @@ class SelfdriveD:
     session, source, published, deadline, producer, epoch, lateral, longitudinal, active_lateral, active_longitudinal = proof
     ordinary = bool(active_longitudinal and self.enabled and self.active)
     lateral_only = bool(active_lateral and not active_longitudinal and intent.allowedLatch and intent.lateralArmed)
-    if not (ordinary or lateral_only):
+    if not (ordinary or lateral_only or arming and self.enabled and self.active):
       return 0
+    if arming:
+      lateral, longitudinal = bool(previous_native.requestedLateral), bool(previous_native.requestedLongitudinal)
     if (session != self.aol_session_id or not 0 < source <= published <= now_ns < deadline or
         published - source > INTENT_MAX_AGE_NS or deadline != published + INTENT_MAX_AGE_NS or
         intent.producerSessionId != producer or intent.carStateLogMonoTime != source or companion.integrity_epoch != epoch):
@@ -1364,7 +1385,9 @@ class SelfdriveD:
     """Keep an existing unexpired proof for one normal tick; issue no new lease."""
     if REPLAY or not self.aol_replay or not self.axis_transport_required or not self.source_deadline_deferral_supported():
       return False
-    proof = getattr(self, 'aol_step_input_proof', None)
+    proof, published_proof = getattr(self, 'aol_step_input_proof', None), getattr(self, 'aol_published_input_proof', None)
+    if proof is None and published_proof is None and self.lightning_deadline_supported():
+      proof = published_proof = (getattr(self, 'aol_published_arming', None) or (None,))[0]
     if now_ns is None:
       now_ns = time.monotonic_ns()
     source = self.aol_car_state_log_ns
@@ -1377,6 +1400,9 @@ class SelfdriveD:
       # Lane-change prompts are advisory and do not change steering authority.
       prompts = (EventName.preLaneChangeLeft, EventName.preLaneChangeRight)
       events_changed = [e for e in self.events.names if e not in prompts] != [e for e in self.events_prev if e not in prompts]
+    if events_changed and not (proof is None or proof[8] or proof[9]):
+      # The one-tick engage event is gone by the next tick.
+      events_changed = self.events.names != [e for e in self.events_prev if ET.ENABLE not in self.events.event_rules.get(e, {})]
     if ((source_deadline_supported(self.CP) or qualified_toyota(self.CP, marked_only=True) or
          self.ford_source_deadline_supported() or held_bolt_paddle) and
         source == 0 and not source_valid and
@@ -1387,7 +1413,7 @@ class SelfdriveD:
       # publication's receipt; keep the source invalid and its clocks unchanged.
       source = getattr(self, 'car_state_retained_source_ns', 0)
       source_valid = True
-    if (getattr(self, 'aol_step_deferral_checked', False) or proof is None or proof != getattr(self, 'aol_published_input_proof', None) or
+    if (getattr(self, 'aol_step_deferral_checked', False) or proof is None or proof != published_proof or
         not source_valid or not 0 < source <= now_ns or
         now_ns - source <= INTENT_MAX_AGE_NS or source != proof[1] or
         now_ns >= proof[3] or self.aol_authority_lost or
@@ -2048,6 +2074,10 @@ class SelfdriveD:
       if physical_cancel_lateral_allowed(self.CP, CS, intent, native, settings=self.aol_settings,
           previous=decision, source_ns=source_ns, now_ns=now_ns, axis_session_id=self.aol_session_id):
         user_disable = any(event.userDisable and event.name != EventName.buttonCancel for event in self.events.to_msg())
+    if (user_disable and fresh_successor and decision.lateral_active and not decision.longitudinal_active and
+        self.lightning_cruise_already_off(CS)):
+      already_off = (EventName.pcmDisable, EventName.wrongCarMode, *((EventName.pedalPressed,) if CS.brakePressed else ()))
+      user_disable = any(event.userDisable and event.name not in already_off for event in self.events.to_msg())
     if user_disable and fresh_successor and self.ford_source_deadline_supported():
       from openpilot.starpilot.car.ford.aol import physical_cancel_lateral_allowed
       native = current_native(self.sm, self.CP, now_ns=now_ns, axis_session_id=self.aol_session_id)
@@ -2148,6 +2178,10 @@ class SelfdriveD:
     now_ns = self.aol_car_state_log_ns if REPLAY and self.aol_car_state_log_ns else time.monotonic_ns()
     source_clock_scoped = bool(not REPLAY and self.aol_replay and self.axis_transport_required)
     if source_clock_scoped:
+      if (source_context is not None and source_context[1] and 0 < self.aol_car_state_log_ns < now_ns - INTENT_MAX_AGE_NS and
+          self.lightning_deadline_supported() and self.defer_expired_axis_publication(CS, source_context[0], now_ns=now_ns)):
+        self.aol_axis_publication_deferred = True
+        return None, 'none'
       self._expire_axis_source(CS, now_ns)
       self._expire_axis_continuity(CS, now_ns)
     if self.aol_axis_decision.lateral_active or self.aol_axis_decision.longitudinal_active:
@@ -2230,6 +2264,14 @@ class SelfdriveD:
           stock_lateral_fault_proof(self, CS, axis_msg, time.monotonic_ns()) if source_clock_scoped and reason == 'critical' else None)
         self.aol_published_input_proof = None
         self.aol_published_input_native = None
+        self.aol_published_arming = None
+        if (source_clock_scoped and reason == 'none' and axis_msg.valid and axis.qualified and axis.nativeAcknowledged and
+            not axis.lateralActive and not axis.longitudinalActive and self.enabled and self.active and
+            0 < axis.sourceCarStateMonoTime <= now_ns and now_ns - axis.sourceCarStateMonoTime <= INTENT_MAX_AGE_NS and
+            self.lightning_deadline_supported()):
+          self.aol_published_arming = ((str(axis.sessionId), int(axis.sourceCarStateMonoTime), now_ns,
+            int(axis.validUntilMonoTime), str(axis.intentProducerSessionId), int(axis.intentIntegrityEpoch),
+            bool(axis.desiredLateral), bool(axis.desiredLongitudinal), False, False), getattr(self, 'aol_decision_native', None))
         if (source_clock_scoped and reason == 'none' and axis_msg.valid and axis.qualified and
             axis.nativeAcknowledged and (axis.lateralActive or axis.longitudinalActive) and
             0 < axis.sourceCarStateMonoTime <= now_ns and

@@ -80,6 +80,39 @@ def test_lane_keep_presses_with_gas_held_survive_braking(drive):
   drive(script)
 
 
+def late(hold, **state):
+  hold(2, source_gap=True, **state)
+  hold(1, source_gap=True, sd_delay_ns=1_200_000, **state)
+
+
+@lightning
+@pytest.mark.parametrize('pedal', [{}, {'fault': 'gas'}, {'brake': True}], ids=['none', 'gas', 'brake'])
+def test_late_truck_data_keeps_steering_with_cruise_off(drive, pedal):
+  def script(hold, press):
+    press(**OFF)
+    hold(20, **OFF, **pedal)
+    for _ in range(5):
+      late(hold, **OFF, **pedal)
+      assert all(lat for lat, _ in hold(20, **OFF, **pedal))
+    assert press(**OFF) == (False, False)
+  drive(script)
+
+
+@lightning
+@pytest.mark.parametrize('pedal', [{}, {'fault': 'gas'}], ids=['none', 'gas'])
+@pytest.mark.parametrize('ticks', [0, 4, 6, 7])
+def test_late_truck_data_while_setting_cruise_keeps_it_set(drive, pedal, ticks):
+  def script(hold, press):
+    press(**OFF)
+    hold(20, **OFF, **pedal)
+    cruise = {**CRUISE, **pedal}
+    hold(ticks, **cruise)
+    late(hold, **cruise)
+    hold(30, **cruise)
+    assert hold(30, **CRUISE)[-1] == (True, True)
+  drive(script)
+
+
 @pytest.mark.parametrize('identity,alpha,hands_free', [((CAR.FORD_MUSTANG_MACH_E_MK1, 2), True, True)])
 def test_other_fords_keep_lane_keep_tied_to_cruise(drive):
   def script(hold, press):
