@@ -7,7 +7,7 @@ import os
 import secrets
 import time
 
-import capnp
+import fastcapnp as capnp
 from openpilot.cereal import messaging, log
 from opendbc.car.ford.radar_interface import RAW_RADAR_TRACK_ID_BASE, raw_radar_enabled, raw_radar_lead_enabled
 from opendbc.car.honda.canfd_objects import OBJECT_TRACK_ID_BASE

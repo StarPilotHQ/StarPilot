@@ -6,11 +6,11 @@ if GetOption('extras') or any(target.startswith('openpilot/selfdrive/pandad/test
     usb_test = env.Object('tests/panda_usb_test.o', 'panda_usb.cc')
     env.Program('tests/test_panda_usb', ['tests/test_panda_usb.cc', usb_test], LIBS=[common, 'pthread'])
   env.Program('tests/test_aol_protocol', ['tests/test_aol_protocol.cc'])
-  env.Program('tests/test_aol_wire', ['tests/test_aol_wire.cc'], LIBS=[messaging, 'capnp', 'kj'])
-  env.Program('tests/test_panda_faults', ['tests/test_panda_faults.cc'], LIBS=[messaging, 'capnp', 'kj'])
+  env.Program('tests/test_aol_wire', ['tests/test_aol_wire.cc'], LIBS=messaging)
+  env.Program('tests/test_panda_faults', ['tests/test_panda_faults.cc'], LIBS=messaging)
   # Compose producer freshness, session negotiation and native ACK wire contracts.
-  env.Program('tests/test_producer_timing', ['tests/test_producer_timing.cc'], LIBS=[messaging, 'capnp', 'kj'])
-  env.Program('tests/test_producer_sink', ['tests/test_producer_sink.cc'], LIBS=[messaging, 'capnp', 'kj'])
+  env.Program('tests/test_producer_timing', ['tests/test_producer_timing.cc'], LIBS=messaging)
+  env.Program('tests/test_producer_sink', ['tests/test_producer_sink.cc'], LIBS=messaging)
 
 if arch != "Darwin":
   libs = [common, messaging, 'pthread', 'usb-1.0']

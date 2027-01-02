@@ -5,7 +5,7 @@ import hashlib
 import json
 import re
 
-import capnp
+import fastcapnp as capnp
 import pytest
 from openpilot.cereal import custom, CEREAL_PATH
 from openpilot.starpilot.car.tesla.tests.schema_fixture import layout
@@ -17,8 +17,7 @@ REVIEW = json.loads(FIXTURE.with_name('custom_reviewed_schema_additions.json').r
 
 @pytest.fixture
 def historical():
-  parser = capnp.SchemaParser()
-  yield parser.load(str(FIXTURE), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
+  yield capnp.load(str(FIXTURE), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
 
 
 @pytest.fixture
@@ -31,8 +30,7 @@ struct Lane @0xee74a80b1d309a72 {
   activeDirection @2 :Text;
 }
 ''')
-  parser = capnp.SchemaParser()
-  yield parser.load(str(path)).Lane
+  yield capnp.load(str(path)).Lane
 
 
 @pytest.fixture
@@ -48,8 +46,7 @@ struct TorqueTuning @0xa92d1325b855c382 {
   learned @5 :Bool;
 }
 ''')
-  parser = capnp.SchemaParser()
-  yield parser.load(str(path)).TorqueTuning
+  yield capnp.load(str(path)).TorqueTuning
 
 
 def compare_node(old, new):
@@ -209,8 +206,7 @@ def test_reviewed_applied_tuning_rejects_other_schema_changes(historical, review
     changed_source = source[:start] + body.replace(before, after) + source[end:]
   path = tmp_path / 'unreviewed-applied-tuning.capnp'
   path.write_text(changed_source)
-  parser = capnp.SchemaParser()
-  changed = parser.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
+  changed = capnp.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
   with pytest.raises(AssertionError):
     compare_node(historical.StarPilotLateralState, changed.StarPilotLateralState)
     compare_node(reviewed_torque_tuning, changed.StarPilotLateralState.TorqueTuning)
@@ -319,8 +315,7 @@ def test_reviewed_navigation_addition_does_not_allow_other_schema_changes(histor
   assert navigation.count(before) == 1
   path = tmp_path / 'unreviewed-navigation.capnp'
   path.write_text(prefix + '  struct Navigation {' + navigation.replace(before, after) + '  phoneGps @3 :' + suffix)
-  parser = capnp.SchemaParser()
-  changed = parser.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
+  changed = capnp.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
   with pytest.raises(AssertionError):
     compare_node(historical.StarPilotCarControl, changed.StarPilotCarControl)
     compare_node(reviewed_navigation_lane, changed.StarPilotCarControl.Navigation.Lane)
@@ -336,8 +331,7 @@ def test_reviewed_vision_addition_does_not_allow_other_schema_changes(historical
   assert source.count(before) == 1
   path = tmp_path / 'unreviewed-vision.capnp'
   path.write_text(source.replace(before, after))
-  parser = capnp.SchemaParser()
-  changed = parser.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
+  changed = capnp.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
   with pytest.raises(AssertionError):
     compare_node(historical.StarPilotModelDataV2, changed.StarPilotModelDataV2)
 
@@ -357,8 +351,7 @@ def test_reviewed_steering_addition_does_not_allow_other_schema_changes(historic
   assert source.count(before) == 1
   path = tmp_path / 'unreviewed.capnp'
   path.write_text(source.replace(before, after))
-  parser = capnp.SchemaParser()
-  changed = parser.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
+  changed = capnp.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
   with pytest.raises(AssertionError):
     compare_node(historical.StarPilotCarState, changed.StarPilotCarState)
 
@@ -376,8 +369,7 @@ def test_compiled_compatibility_check_rejects_unreviewed_changes(tmp_path, field
   old_path, new_path = tmp_path / 'old.capnp', tmp_path / 'new.capnp'
   old_path.write_text(header + 'value @0 :UInt32; label @1 :Text; }')
   new_path.write_text(header + fields + '}')
-  old_parser, new_parser = capnp.SchemaParser(), capnp.SchemaParser()
-  old, new = old_parser.load(str(old_path)).Sample, new_parser.load(str(new_path)).Sample
+  old, new = capnp.load(str(old_path)).Sample, capnp.load(str(new_path)).Sample
   if compatible:
     compare_node(old, new)
   else:
@@ -422,8 +414,7 @@ def test_reviewed_force_stop_addition_rejects_other_changes(historical, tmp_path
   assert source.count(before) == 1
   path = tmp_path / 'unreviewed-force-stop.capnp'
   path.write_text(source.replace(before, after))
-  parser = capnp.SchemaParser()
-  changed = parser.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
+  changed = capnp.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
   with pytest.raises(AssertionError):
     compare_node(historical.StarPilotLongitudinalPlan, changed.StarPilotLongitudinalPlan)
 
@@ -459,7 +450,6 @@ def test_reviewed_perceived_stop_rejects_other_changes(historical, tmp_path, bef
   assert source.count(before) == 1
   path = tmp_path / 'unreviewed-perceived-stop.capnp'
   path.write_text(source.replace(before, after))
-  parser = capnp.SchemaParser()
-  changed = parser.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
+  changed = capnp.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
   with pytest.raises(AssertionError):
     compare_node(historical.SlcState.ConditionalModeState, changed.SlcState.ConditionalModeState)

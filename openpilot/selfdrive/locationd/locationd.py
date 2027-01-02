@@ -2,7 +2,7 @@
 import math
 import os
 import time
-import capnp
+import fastcapnp as capnp
 import numpy as np
 from enum import Enum
 from collections import defaultdict

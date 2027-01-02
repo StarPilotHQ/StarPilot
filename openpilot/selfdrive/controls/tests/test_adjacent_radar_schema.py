@@ -25,7 +25,7 @@ def _frozen_read(raw: bytes) -> dict:
   # loaded in the same interpreter. A separate reader is the real old-client
   # compatibility check, not a schema-text equality assertion.
   program = """
-import capnp, json, sys
+import fastcapnp as capnp, json, sys
 module = capnp.load(sys.argv[1])
 with module.StarPilotRadarState.from_bytes(bytes.fromhex(sys.argv[2])) as wire:
   print(json.dumps({'left': [wire.leadLeft.status, wire.leadLeft.dRel, wire.leadLeft.yRel, wire.leadLeft.radarTrackId],

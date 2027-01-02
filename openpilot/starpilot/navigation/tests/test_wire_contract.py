@@ -32,7 +32,7 @@ def test_old_flat_or_unknown_live_version_never_admits(envelope):
 
 
 def test_explicit_offline_legacy_schema_preserves_published_data_only():
-  import capnp
+  import fastcapnp as capnp
   from pathlib import Path
   from openpilot.starpilot.navigation import wire
   schema = capnp.load(str(Path(wire.__file__).with_name('legacy_navigation.capnp')))

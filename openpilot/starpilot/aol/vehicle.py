@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+
 from opendbc.car.structs import CarParams
 
 from openpilot.starpilot.aol.policy import AolVehiclePolicy
@@ -37,17 +37,21 @@ def _policy_for_uncached(CP) -> AolVehiclePolicy:
     return AolVehiclePolicy()
 
 
+_CP_BUILDER = CarParams.Builder
+_CP_READER = CarParams.Reader
+
+
 def _car_params_bytes(CP) -> bytes | None:
   # Unknown ducktypes keep the original dispatch behavior without serialization.
   cp_type = type(CP)
-  if cp_type is not _DynamicStructBuilder and cp_type is not _DynamicStructReader:
+  if cp_type is not _CP_BUILDER and cp_type is not _CP_READER:
     return None
   try:
-    if CP.schema != CarParams.schema:
+    if CP.schema is not CarParams.schema:
       return None
     # Never serialize the original builder: to_bytes changes its write state.
-    snapshot = CP.copy() if cp_type is _DynamicStructBuilder else CP.as_builder()
-    if type(snapshot) is not _DynamicStructBuilder:
+    snapshot = CP.copy() if cp_type is _CP_BUILDER else CP.as_builder()
+    if type(snapshot) is not _CP_BUILDER:
       return None
     key = snapshot.to_bytes()
     return key if len(key) <= _POLICY_CACHE_MAX_BYTES else None
@@ -59,7 +63,7 @@ def _car_params_bytes(CP) -> bytes | None:
 def _policy_for_bytes(key: bytes) -> AolVehiclePolicy:
   # Evaluate the same immutable bytes as the key, never a mutable caller alias.
   with CarParams.from_bytes(key) as CP:
-    if type(CP) is not _DynamicStructReader or CP.schema != CarParams.schema:
+    if type(CP) is not CarParams.Reader or CP.schema is not CarParams.schema:
       raise TypeError('Unsupported CarParams snapshot')
     return _policy_for_uncached(CP)
 

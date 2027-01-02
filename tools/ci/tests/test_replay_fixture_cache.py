@@ -33,7 +33,7 @@ class TestReplayFixtureCache(unittest.TestCase):
          patch.object(fixture_cache, '_digest', side_effect=[fixture_cache.FIXTURES[segment]['input_sha256'],
                                                            fixture_cache.TARGET_CAR_SHA256, 'changed']), \
          patch.object(fixture_cache, 'URLFile') as download, \
-         patch.object(fixture_cache.capnp, 'SchemaParser') as parser:
+         patch.object(fixture_cache.capnp, 'load') as parser:
       download.return_value.read.return_value = b'changed'
       with self.assertRaisesRegex(ValueError, 'producing schema digest mismatch'):
         fixture_cache.verified_fixture_params(segment, b'input')
@@ -46,7 +46,7 @@ class TestReplayFixtureCache(unittest.TestCase):
          patch.object(fixture_cache, '_digest', side_effect=[fixture_cache.FIXTURES[segment]['input_sha256'],
                                                            fixture_cache.TARGET_CAR_SHA256, *schema_hashes]), \
          patch.object(fixture_cache, 'URLFile') as download, \
-         patch.object(fixture_cache.capnp, 'SchemaParser'), \
+         patch.object(fixture_cache.capnp, 'load'), \
          patch.object(fixture_cache, 'put_cache') as writer:
       download.return_value.read.return_value = b'changed'
       with self.assertRaisesRegex(ValueError, 'reference digest mismatch'):

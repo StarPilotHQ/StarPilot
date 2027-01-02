@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from typing import TypedDict
 import unittest
 
-from capnp.lib.capnp import KjException, _DynamicStructReader
+from fastcapnp.lib.capnp import KjException
 from openpilot.cereal import custom, log, messaging
 from openpilot.starpilot.flm import learning_wire
 from openpilot.starpilot.flm.runtime_adapter_registry import SourceState
@@ -96,7 +96,7 @@ class TestSourceReceipt(unittest.TestCase):
   def test_native_schemas_and_enabled_manual_flags(self):
     event = native()
     row = event.autoSteeringLearning.learning.sourceReceipt
-    self.assertIs(type(row), _DynamicStructReader)
+    self.assertIs(type(row), custom.AutomaticLearningSourceReceipt.Reader)
     self.assertEqual(event.schema, log.Event.schema)
     self.assertEqual(event.autoSteeringLearning.schema, custom.StarPilotCarParams.schema)
     self.assertEqual(row.schema, custom.AutomaticLearningSourceReceipt.schema)

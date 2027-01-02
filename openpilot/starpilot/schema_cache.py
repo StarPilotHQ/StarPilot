@@ -4,7 +4,7 @@ import hashlib
 import json
 import struct
 
-import capnp
+import fastcapnp as capnp
 
 from opendbc.car import structs as car
 from openpilot.cereal import log
@@ -185,9 +185,8 @@ def _contract(key):
 def _check_message(contract, message):
   if not isinstance(message, (capnp._DynamicStructBuilder, capnp._DynamicStructReader)):
     raise TypeError("Cache producers must supply a typed message, not serialized bytes")
-  # Native schema equality identifies the actual compiled schema, not its type ID.
   # A schema loaded independently must not acquire current-producer provenance.
-  if message.schema != contract.root.schema:
+  if message.schema is not contract.root.schema:
     raise ValueError("Cache message is not from the current compiled producer schema")
   if contract.service is not None and message.which() != contract.service:
     raise ValueError(f"Cache requires the {contract.service} service")

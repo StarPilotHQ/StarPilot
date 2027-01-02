@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import capnp
+import fastcapnp as capnp
 
 from openpilot.cereal import log
 from openpilot.starpilot import schema_cache as cache

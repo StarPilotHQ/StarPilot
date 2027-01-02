@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 import math
 import time
 from typing import Any
-from capnp.lib.capnp import _DynamicStructReader
+from opendbc.car.structs import CarParams
 from openpilot.starpilot.galaxy.access import AccessStatus, GalaxyAccessOwner
 from openpilot.starpilot.car.brake_lights import detected_vehicle
 from openpilot.starpilot.ui.appearance_preferences import CameraViewChoice, OnroadAppearance, onroad_appearance
@@ -666,7 +666,7 @@ class RuntimeSnapshotAdapter:
     traffic = None
     traffic_envelope = curve_envelope
     # The live UI replaces its read-only CarParams when configuration changes.
-    cache_cp = type(cp) is _DynamicStructReader and getattr(ui, "replay_clock", None) is None
+    cache_cp = type(cp) is CarParams.Reader and getattr(ui, "replay_clock", None) is None
     if cache_cp and cp is not self._display_cp:
       self._lateral_display_supported = lateral_supported(cp)
       try:

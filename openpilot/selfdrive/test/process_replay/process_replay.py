@@ -12,7 +12,7 @@ from typing import Any
 from unittest.mock import patch
 from collections.abc import Callable, Iterable
 from tqdm import tqdm
-import capnp
+import fastcapnp as capnp
 from openpilot.common.hardware.hw import Paths
 
 import openpilot.cereal.messaging as messaging

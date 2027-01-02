@@ -466,7 +466,7 @@ class GlobalRuntime:
       self._pending_trial_interrupted = str(error) == 'interrupted pending trial cannot resume'
 
   def _current_live_trial(self, sm, envelope):
-    from capnp.lib.capnp import _DynamicStructReader
+    from fastcapnp.lib.capnp import _DynamicStructReader
     from openpilot.starpilot.flm.live_trial_wire import read_trial, read_restore
 
     if int(envelope.version) != 1:
@@ -561,7 +561,7 @@ class GlobalRuntime:
     # All current source/native/configuration/lease checks still run outside
     # this parse-only cache on every Controls iteration.
     try:
-      from capnp.lib.capnp import _DynamicStructReader
+      from fastcapnp.lib.capnp import _DynamicStructReader
 
       reader = sm[SERVICE]
       frame = sm.recv_frame[SERVICE]

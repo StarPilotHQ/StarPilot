@@ -9,7 +9,7 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from typing import cast
 
-import capnp
+import fastcapnp as capnp
 import math
 import os
 import time
@@ -99,7 +99,7 @@ _LEAD_VALUE_FIELDS = tuple(log.RadarState.LeadData.schema.fields[name] for name 
 
 def _decode_radar_lead_rows(radar):
   try:
-    if type(radar) in (capnp._DynamicStructReader, capnp._DynamicStructBuilder) and radar.schema == log.RadarState.schema:
+    if type(radar) in (log.RadarState.Reader, log.RadarState.Builder) and radar.schema == log.RadarState.schema:
       present, distance, lateral, speed, accel = _LEAD_VALUE_FIELDS
       leads = tuple(Lead(item._get_by_field(present), item._get_by_field(distance), item._get_by_field(lateral),
                          item._get_by_field(speed), item._get_by_field(accel))
@@ -121,12 +121,12 @@ def _decode_radar_lead_rows(radar):
 def _radar_lead_rows(radar):
   # Custom fixtures retain their original decoding behavior. A builder is copied
   # on every call so mutation changes the key and cannot poison prior rows.
-  if type(radar) not in (capnp._DynamicStructReader, capnp._DynamicStructBuilder):
+  if type(radar) not in (log.RadarState.Reader, log.RadarState.Builder):
     return _decode_radar_lead_rows(radar)
   try:
     if radar.schema != log.RadarState.schema:
       return _decode_radar_lead_rows(radar)
-    snapshot = radar.as_builder() if type(radar) is capnp._DynamicStructReader else radar.as_reader().as_builder()
+    snapshot = radar.as_builder() if type(radar) is log.RadarState.Reader else radar.as_reader().as_builder()
     key = snapshot.to_bytes()
   except (AttributeError, TypeError, ValueError, OverflowError, capnp.KjException):
     return _decode_radar_lead_rows(radar)

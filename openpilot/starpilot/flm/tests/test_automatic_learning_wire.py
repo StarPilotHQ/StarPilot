@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-import capnp
+import fastcapnp as capnp
 
 from openpilot.cereal import custom, log, messaging
 from openpilot.starpilot.flm.learning_source import SERVICE
@@ -83,7 +83,7 @@ def historical_car_params(source=HISTORICAL_CAR_PARAMS):
   with TemporaryDirectory() as directory:
     path = Path(directory) / 'historical.capnp'
     path.write_text(source)
-    yield capnp.SchemaParser().load(str(path))
+    yield capnp.load(str(path))
 
 
 class TestAutomaticLearningWire(unittest.TestCase):

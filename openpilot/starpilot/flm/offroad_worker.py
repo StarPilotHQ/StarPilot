@@ -895,7 +895,7 @@ class OffroadWorker:
     self._idle_recording = None
 
   def _parked_review_issue(self, snapshot, assessment, scope, origin_settings):
-    from capnp.lib.capnp import KjException
+    from fastcapnp.lib.capnp import KjException
     from opendbc.car.structs import car
     from openpilot.starpilot.flm.review_settings import review_configuration_issue
     from openpilot.starpilot.flm.runtime_adapter_registry import car_params_digest

@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import tempfile
 
-import capnp
+import fastcapnp as capnp
 
 from opendbc.car.structs import car
 from openpilot.starpilot.schema_cache import put_cache
@@ -72,8 +72,7 @@ def verified_fixture_params(segment: str, raw: bytes) -> dict[str, bytes]:
       destination = root / local
       destination.parent.mkdir(parents=True, exist_ok=True)
       destination.write_bytes(source)
-    parser = capnp.SchemaParser()
-    source_log = parser.load(str(root / 'log.capnp'), imports=[str(root)])
+    source_log = capnp.load(str(root / 'log.capnp'), imports=[str(root)])
     reference_name = f'{segment.replace("|", "_")}_card_{OPENPILOT_COMMIT}.zst'
     reference = URLFile(f'https://raw.githubusercontent.com/commaai/ci-artifacts/{ARTIFACT_COMMIT}/{reference_name}').read()
     if len(reference) != expected['reference_bytes'] or _digest(reference) != expected['reference_sha256']:

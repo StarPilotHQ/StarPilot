@@ -1,6 +1,6 @@
 """Execute the production common action join with each installed action owner."""
 import ast
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+from fastcapnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
 from pathlib import Path
 from types import SimpleNamespace
 import math

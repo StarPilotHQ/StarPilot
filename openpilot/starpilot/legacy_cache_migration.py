@@ -1,6 +1,6 @@
 import math
 
-import capnp
+import fastcapnp as capnp
 
 from openpilot.starpilot import schema_cache as cache
 

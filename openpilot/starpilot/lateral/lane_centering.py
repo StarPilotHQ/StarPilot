@@ -11,7 +11,7 @@ import math
 from numbers import Real
 from typing import Any
 
-import capnp
+import fastcapnp as capnp
 import numpy as np
 
 from openpilot.cereal import log

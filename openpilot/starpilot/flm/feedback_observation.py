@@ -9,7 +9,7 @@ import re
 import struct
 import uuid
 from types import GetSetDescriptorType
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+from openpilot.cereal import custom
 from opendbc.car.structs import CarControl
 
 PROTOCOL = 'original-consumed-co-feedback-v1'
@@ -52,7 +52,7 @@ _FLAT_ACTUATORS = 'longControlState' in _ACTUATORS.fields and all(
 
 def _actuator_body(output):
   # Cache only schema metadata. Compare the actual and held values afresh on every publication.
-  if not _FLAT_ACTUATORS or type(output) not in (_DynamicStructReader, _DynamicStructBuilder) or output.schema != _ACTUATORS:
+  if not _FLAT_ACTUATORS or type(output) not in (CarControl.Actuators.Reader, CarControl.Actuators.Builder) or output.schema != _ACTUATORS:
     return output.to_dict()
   body = {name: output._get_by_field(field) for name, field in _ACTUATOR_FIELDS}
   body['longControlState'] = str(body['longControlState'])
@@ -274,7 +274,7 @@ def card_capture_for(owner, now_ns):
     else:
       source = read_source_receipt(SimpleNamespace(valid=True, autoSteeringLearning=packet), now_ns=now_ns, cp_sha256=digest)
       # SubMaster keeps the same immutable reader until it receives another packet.
-      owner._feedback_source = (packet, source) if source is not None and type(packet) is _DynamicStructReader else None
+      owner._feedback_source = (packet, source) if source is not None and type(packet) is custom.StarPilotCarParams.Reader else None
     if source is None or not source.enabled or source.manual:
       owner.learning_feedback_capture = None
       return None

@@ -8,7 +8,7 @@ def gm_host_heartbeat_bridge(tmp_path_factory):
   import hashlib
   import os
   import re
-  import capnproto
+  import fastcapnp
   import subprocess
   import struct
   from pathlib import Path
@@ -95,7 +95,7 @@ int main() {
   source.write_text(code)
   library = tmp / 'host-peer'
   generated = [root / ('openpilot/cereal/gen/cpp/' + name + '.capnp.c++') for name in ('log', 'car', 'custom', 'deprecated')]
-  capnp_flags = ['-I', capnproto.INCLUDE_DIR, '-L', capnproto.LIB_DIR, '-lcapnp', '-lkj']
+  capnp_flags = ['-I', fastcapnp.INCLUDE_DIR, *fastcapnp.SOURCES]
   build = not library.exists()
   if build:
     subprocess.run(['c++', '-std=c++17', '-O1', '-Wall', '-Werror',

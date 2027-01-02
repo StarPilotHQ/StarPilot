@@ -1,6 +1,6 @@
 """Sibling fork-carrier codec; never edits legacy learning evidence helpers."""
 from dataclasses import replace
-from capnp.lib.capnp import _DynamicStructReader, _DynamicStructBuilder
+
 from openpilot.cereal import custom
 from openpilot.starpilot.flm.feedback_observation import (
   DEFERRED_PUBLICATION, CoPublication, CoConsumption, validate_publication, validate_consumption,
@@ -29,8 +29,8 @@ _FLOAT = {'reported_torque','requested_torque'}
 _TEXT = {'source_epoch','cp_sha256','native_identity'}
 
 
-def _carrier(parent, schema):
-  if type(parent) not in (_DynamicStructReader,_DynamicStructBuilder) or parent.schema != schema:
+def _carrier(parent, module):
+  if type(parent) not in (module.Reader, module.Builder) or parent.schema != module.schema:
     raise ValueError('exact reserved feedback carrier schema')
 
 
@@ -73,14 +73,14 @@ def _read(row, fields):
 
 
 def write_publication(parent, row):
-  _carrier(parent,custom.StarPilotCarState.schema)
+  _carrier(parent, custom.StarPilotCarState)
   deferred = type(row) is CoPublication and row.version == DEFERRED_PUBLICATION
   validate_publication(row, deferred=deferred)
   _write(parent.init('feedbackPublication'), row, _DEFERRED_FIELDS if deferred else _PUB_FIELDS)
 
 
 def read_publication(parent):
-  _carrier(parent,custom.StarPilotCarState.schema)
+  _carrier(parent, custom.StarPilotCarState)
   row = parent.feedbackPublication
   if row.version == 0:
     return None
@@ -117,13 +117,13 @@ def read_recorded_publication(event, output):
 
 
 def write_consumption(parent, row):
-  _carrier(parent,custom.StarPilotLateralState.schema)
+  _carrier(parent, custom.StarPilotLateralState)
   validate_consumption(row)
   _write(parent.init('feedbackConsumption'), row, _CON_FIELDS)
 
 
 def read_consumption(parent):
-  _carrier(parent,custom.StarPilotLateralState.schema)
+  _carrier(parent, custom.StarPilotLateralState)
   row = parent.feedbackConsumption
   if row.version == 0:
     return None

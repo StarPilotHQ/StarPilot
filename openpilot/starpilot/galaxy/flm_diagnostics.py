@@ -8,7 +8,7 @@ import re
 import stat
 from typing import Any
 
-from capnp.lib.capnp import KjException
+from fastcapnp.lib.capnp import KjException
 
 from openpilot.starpilot.connect.provider import cloudlog_root
 from openpilot.starpilot.flm.offroad_cache import AssessmentCache, directory_for_params

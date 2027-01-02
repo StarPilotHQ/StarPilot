@@ -9,7 +9,7 @@ import json
 import os
 from pathlib import Path
 
-import capnproto
+import fastcapnp
 
 from opendbc.safety.tests.libsafety import libsafety_py
 
@@ -73,13 +73,10 @@ def _compiled_native_pair(root, temporary):
       '-I',
       str(root / 'openpilot/cereal/gen/cpp'),
       '-I',
-      capnproto.INCLUDE_DIR,
+      fastcapnp.INCLUDE_DIR,
       str(Path(__file__).with_name('honda_pandad_order.cc')),
       *map(str, generated),
-      '-L',
-      capnproto.LIB_DIR,
-      '-lcapnp',
-      '-lkj',
+      *fastcapnp.SOURCES,
       '-o',
       str(bridge),
     ],

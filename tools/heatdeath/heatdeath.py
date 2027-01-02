@@ -214,13 +214,15 @@ def build(args):
   base = ['clang++', '-std=c++17', '-O2', '-g', '-fPIC', '-pthread', '-D__COMMA_HARDWARE__=1']
   for name in ('', 'openpilot', 'msgq_repo', 'opendbc_repo', 'openpilot/cereal/gen/cpp'):
     base += ['-I', str(repo / name)]
-  for name in ('capnproto', 'json11', 'zeromq'):
+  base += ['-I', str(site / 'fastcapnp/include')]
+  for name in ('json11', 'zeromq'):
     base += ['-I', str(site / name / 'install/include')]
   sources = [bundle / 'packet/native_endpoint.cc', repo / 'openpilot/selfdrive/pandad/panda.cc', repo / 'openpilot/selfdrive/pandad/panda_safety.cc']
   libs = [repo / name for name in ('openpilot/common/libcommon.a', 'openpilot/cereal/libsocketmaster.a', 'msgq_repo/libmsgq.a', 'openpilot/cereal/libcereal.a')]
+  libs.append(repo / 'openpilot/cereal/gen/libcapnp.a')
   libs += [
     site / name / 'install/lib' / lib
-    for name, lib in (('capnproto', 'libcapnp.a'), ('capnproto', 'libkj.a'), ('json11', 'libjson11.a'), ('zeromq', 'libzmq.a'))
+    for name, lib in (('json11', 'libjson11.a'), ('zeromq', 'libzmq.a'))
   ]
   inputs = {str(p): sha(p) for p in [*sources, *libs, repo / 'opendbc_repo/opendbc/safety/tests/libsafety/safety.c']}
   commands = []

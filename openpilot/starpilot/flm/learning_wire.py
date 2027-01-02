@@ -8,7 +8,7 @@ from functools import lru_cache
 import struct
 import math
 
-from capnp.lib.capnp import _DynamicListReader, _DynamicStructReader
+from fastcapnp.lib.capnp import _DynamicListReader
 from openpilot.cereal import custom, messaging
 from openpilot.starpilot.flm.adaptive_profile import Parameter, Profile, ReplayValidation, replay_accepts
 from openpilot.starpilot.flm.fullrate_collector import ControlEvidence, AppliedEvidence, identity, finite
@@ -83,14 +83,14 @@ def _read_named_values(values, bound):
   if (
     type(values) is _DynamicListReader
     and len(values)
-    and type(values[0]) is _DynamicStructReader
-    and values[0].schema == custom.LearningControlEvidence.NamedValue.schema
+    and type(values[0]) is custom.LearningControlEvidence.NamedValue.Reader
+    and values[0].schema is custom.LearningControlEvidence.NamedValue.schema
   ):
     fields = custom.LearningControlEvidence.NamedValue.schema.fields
     name_field = fields['name']
     for row in values:
       name = _evidence_field_name(_string(str(row._get_by_field(name_field)), 96))
-      kind = row._which_str()
+      kind = row.which()
       value = row._get_by_field(fields[kind])
       value = bool(value) if kind == 'boolean' else _string(str(value), 96) if kind == 'text' else float(value)
       result.append(_shared_scalar_pair(name, value))
@@ -286,8 +286,9 @@ def write_control(parent, evidence):
     wire.effectTrace = _write_effect_trace(evidence.effect_trace)
 
 
-def _read_fields(row, schema):
-  if type(row) is _DynamicStructReader and row.schema == schema:
+def _read_fields(row, module):
+  schema = module.schema
+  if type(row) is module.Reader and row.schema is schema:
     values = {name: row._get_by_field(field) for name, field in schema.fields.items()}
     return SimpleNamespace(
       **{name: _evidence_field_name(value) if type(value) is str and 0 < len(value.encode()) <= 96 else value for name, value in values.items()}
@@ -314,7 +315,7 @@ def read_control(event):
     or not all(finite(float(v)) and float(v) != 0.0 for v in row.vehicleModelAnchor)
   ):
     raise ValueError('control version or bound')
-  row = _read_fields(row, custom.LearningControlEvidence.schema)
+  row = _read_fields(row, custom.LearningControlEvidence)
   stages, route_values, route_revision, route_scope, configured = decode_configuration(
     str(row.stageSchemaRevision), tuple(_shared_scalar_pair(str(v.name), float(v.value)) for v in row.stageValues)
   )
@@ -416,7 +417,7 @@ def read_applied(event):
   row = event.starpilotCarState.appliedEvidence
   if row.version != VERSION:
     raise ValueError('applied version')
-  row = _read_fields(row, custom.LearningAppliedEvidence.schema)
+  row = _read_fields(row, custom.LearningAppliedEvidence)
   return AppliedEvidence(
     int(row.controlMonoTime),
     int(row.sourceStateMonoTime),
@@ -731,7 +732,7 @@ def read_source_receipt(event, *, now_ns, cp_sha256):
   if not event.valid:
     return None
   row = event.autoSteeringLearning.learning.sourceReceipt
-  if type(row) is _DynamicStructReader and row.schema == custom.AutomaticLearningSourceReceipt.schema and type(now_ns) is int and type(cp_sha256) is str:
+  if type(row) is custom.AutomaticLearningSourceReceipt.Reader and row.schema is custom.AutomaticLearningSourceReceipt.schema and type(now_ns) is int and type(cp_sha256) is str:
     return _read_native_source_receipt(row, now_ns, cp_sha256, SourceState)
   version = row.version
   if version in (2, 3):

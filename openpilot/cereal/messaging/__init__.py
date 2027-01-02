@@ -4,7 +4,7 @@ from msgq import fake_event_handle, drain_sock_raw, MultiplePublishersError, Ipc
                  set_fake_prefix, get_fake_prefix, delete_fake_prefix, wait_for_one_event
 import msgq
 import os
-import capnp
+import fastcapnp as capnp
 import time
 
 from typing import Union
@@ -280,7 +280,7 @@ class SubMaster:
       self.recv_time[s] = cur_time
       self.recv_frame[s] = self.frame
       # Resolve the schema fields once for native events. Replay also supplies builders and proxies.
-      if type(msg) is capnp.lib.capnp._DynamicStructReader and msg.schema == _EVENT_SCHEMA:
+      if type(msg) is log.Event.Reader and msg.schema is _EVENT_SCHEMA:
         self.data[s] = msg._get_by_field(_EVENT_FIELDS[s])
         self.logMonoTime[s] = msg._get_by_field(_LOG_TIME)
         self.valid[s] = msg._get_by_field(_VALID)

@@ -1,6 +1,5 @@
 """Actual exported native status + actual production C++ negotiate/write/HB/read order."""
 import ctypes
-import os
 import subprocess
 
 
@@ -17,8 +16,8 @@ class PandadOrder:
     # Board USB0xd5 initializer reads request first, permission second.
     request = int(self.safety.aol_get_request_mask())
     permission = int(self.safety.aol_get_permission_mask())
-    mode = ctypes.c_uint16.in_dll(self.lib, 'current_safety_mode').value
-    word = ctypes.c_uint16.in_dll(self.lib, 'current_safety_param').value
+    mode = self.lib.get_current_safety_mode()
+    word = self.lib.get_current_safety_param()
     capability = int(ctypes.c_void_p.in_dll(self.lib, 'aol_policy').value is not None)
     return request, permission, mode, word, capability
 
@@ -73,13 +72,7 @@ import pytest
 
 @pytest.fixture(scope='module')
 def hkg_pandad_order(tmp_path_factory):
-  try:
-    import capnproto
-    include_dir, library_dir = capnproto.INCLUDE_DIR, capnproto.LIB_DIR
-  except ModuleNotFoundError:
-    prefix = Path(os.environ['CAPNP_PREFIX'])
-    assert (prefix / 'include/capnp/message.h').is_file()
-    include_dir, library_dir = str(prefix / 'include'), str(prefix / 'lib')
+  import fastcapnp
 
   root = Path(__file__).resolve().parents[4]
   directory = tmp_path_factory.mktemp('hkg-pandad-order')
@@ -106,8 +99,8 @@ def hkg_pandad_order(tmp_path_factory):
   closure[pandad] = hashlib.sha256(pandad.read_bytes()).hexdigest()
   executable = directory / 'peer'
   subprocess.run(['c++', '-std=c++17', '-O1', '-Wall', '-Wextra', '-Werror',
-    *[flag for r in roots for flag in ('-I', str(r))], '-I', include_dir,
-    str(source), *map(str, generated), '-L', library_dir, '-lcapnp', '-lkj', '-o', str(executable)],
+    *[flag for r in roots for flag in ('-I', str(r))], '-I', fastcapnp.INCLUDE_DIR,
+    str(source), *map(str, generated), *fastcapnp.SOURCES, '-o', str(executable)],
     check=True, timeout=40)
   assert all(hashlib.sha256(path.read_bytes()).hexdigest() == value for path, value in closure.items())
   print({'productionHeartbeatSourceClosure': {str(p.relative_to(root)): h for p, h in closure.items()},

@@ -15,7 +15,7 @@ FAILURES = (AttributeError, ImportError, OSError, RuntimeError, TypeError, Value
 
 def drive_context():
   """Position, speed and posted limit from the live services; None until there is a fix."""
-  import capnp
+  import fastcapnp as capnp
   from openpilot.cereal import messaging
   services = (messaging.IpcError, capnp.KjException)
   try:

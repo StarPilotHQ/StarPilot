@@ -72,7 +72,7 @@ def decode_legacy_navigation(raw, *, source_format, event_stamp_ns):
   if source_format != LEGACY_SOURCE_FORMAT or not isinstance(raw, bytes) or not 0 < len(raw) <= 1_048_576:
     return None
   try:
-    import capnp
+    import fastcapnp as capnp
     schema = capnp.load(str(Path(__file__).with_name('legacy_navigation.capnp')))
     with schema.LegacyNavigation.from_bytes(raw) as state:
       if (not state.sessionId or not state.revision or state.status not in

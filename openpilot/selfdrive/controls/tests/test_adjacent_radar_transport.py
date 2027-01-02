@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator
 import unittest
-import capnp
+import fastcapnp as capnp
 
 from openpilot.cereal import messaging
 from openpilot.selfdrive.controls.radard import RadarD

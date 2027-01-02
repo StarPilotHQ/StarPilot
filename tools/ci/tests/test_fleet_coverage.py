@@ -50,9 +50,10 @@ class FleetCoverageTest(unittest.TestCase):
 
   def test_checked_in_manifest_keeps_exact_source_and_addition_counts(self):
     manifest = json.loads(DEFAULT_MANIFEST.read_text())
-    self.assertEqual(346, len(manifest["platforms"]))
+    self.assertEqual(347, len(manifest["platforms"]))
+    self.assertIn("CHEVROLET_TAHOE_CC", {p["id"] for p in manifest["platforms"]})
     self.assertEqual(7, len(manifest["upstream_additions"]))
-    self.assertEqual(353, len({p["id"] for p in manifest["platforms"]} | set(manifest["upstream_additions"])))
+    self.assertEqual(354, len({p["id"] for p in manifest["platforms"]} | set(manifest["upstream_additions"])))
 
   def test_missing_port_and_missing_modes_remain_uncovered(self):
     report = self.check()
@@ -162,7 +163,7 @@ class FleetCoverageTest(unittest.TestCase):
     self.assertTrue(any("inventory digest mismatch" in issue for issue in report["errors"]))
 
   def test_coherent_contract_fixture_can_pass_without_vehicle_qualification(self):
-    import capnp.lib.capnp as native_capnp
+    from fastcapnp import _core as native_capnp
 
     self.manifest["platforms"] = [self.manifest["platforms"][0]]
     self.manifest["upstream_additions"] = []

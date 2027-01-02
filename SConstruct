@@ -10,6 +10,7 @@ import stat
 import numpy as np
 import eigen
 import nanobind
+import fastcapnp
 
 import SCons.Errors
 from SCons.Defaults import _stripixes
@@ -60,7 +61,7 @@ assert arch in [
   "Darwin",       # macOS arm64 (x86 not supported)
 ]
 
-pkg_names = ['acados', 'capnproto', 'ffmpeg', 'json11', 'ncurses', 'zstd']
+pkg_names = ['acados', 'ffmpeg', 'json11', 'ncurses', 'zstd']
 if arch != 'Darwin':
   pkg_names.append('libusb')
 pkgs = [importlib.import_module(name) for name in pkg_names]
@@ -160,6 +161,7 @@ env = Environment(
     "#rednose_repo/rednose", # #include "logger/..." (rednose package root)
     "#openpilot/cereal/gen/cpp",
     acados_include_dirs,
+    fastcapnp.INCLUDE_DIR,
     [x.INCLUDE_DIR for x in pkgs],
     "#",
   ],
@@ -311,8 +313,8 @@ SConscript(['msgq_repo/SConscript'])
 
 SConscript(['openpilot/cereal/SConscript'])
 
-Import('socketmaster', 'msgq')
-messaging = [socketmaster, msgq, 'capnp', 'kj',]
+Import('socketmaster', 'msgq', 'capnp')
+messaging = [socketmaster, msgq, capnp]
 Export('messaging')
 
 

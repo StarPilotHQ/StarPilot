@@ -197,7 +197,7 @@ def _projection_literal(witness):
 
 def _factory_configuration(factory):
   """Close mutable constructor metadata BEFORE coercions or native CP access."""
-  from capnp.lib.capnp import _DynamicStructReader
+
   from opendbc.car import structs
   from openpilot.starpilot.flm.controller_replay import SelectedControllerFactory
   from openpilot.starpilot.flm.pid_controller_replay import PidControllerFactory
@@ -215,7 +215,7 @@ def _factory_configuration(factory):
   else:
     raise ValueError('exact registered constructor required')
   if (
-    type(factory.cp) is not _DynamicStructReader
+    type(factory.cp) is not structs.CarParams.Reader
     or factory.cp.schema != structs.CarParams.schema
     or type(factory.turn_assist) is not bool
     or type(factory.manual_baseline) is not tuple

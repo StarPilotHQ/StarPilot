@@ -129,10 +129,10 @@ def model_widths(model: object) -> tuple[float, float] | None:
 
 
 def _model_widths_valid(model: object) -> bool:
-  from capnp.lib.capnp import _DynamicStructReader
+
   from openpilot.cereal import log
 
-  if type(model) is not _DynamicStructReader or model.schema != log.ModelDataV2.schema:
+  if type(model) is not log.ModelDataV2.Reader or model.schema != log.ModelDataV2.schema:
     return model_widths(model) is not None
   try:
     lines, edges = model.laneLines, model.roadEdges

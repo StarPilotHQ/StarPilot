@@ -4,7 +4,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-import capnproto
+import fastcapnp
 import pytest
 
 from openpilot.common.basedir import BASEDIR
@@ -58,7 +58,7 @@ int main(int argc, char **argv) {
   binary = directory / "discovery"
   root = Path(BASEDIR)
   includes = [root, root / "openpilot", root / "msgq_repo", root / "opendbc_repo",
-              root / "openpilot/cereal/gen/cpp", capnproto.INCLUDE_DIR]
+              root / "openpilot/cereal/gen/cpp", fastcapnp.INCLUDE_DIR]
   subprocess.run([
     "c++", "-std=c++17", "-D__COMMA_HARDWARE__", "-ffunction-sections", "-fdata-sections",
     *[f"-I{path}" for path in includes], str(source), str(root / "openpilot/selfdrive/pandad/panda.cc"),

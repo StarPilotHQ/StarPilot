@@ -2,7 +2,7 @@
 import hashlib
 import struct
 
-import capnp
+import fastcapnp as capnp
 
 from openpilot.cereal import custom
 from opendbc.car.tesla.preap.radar_profile import RadarStartupContext, qualified, valid_context

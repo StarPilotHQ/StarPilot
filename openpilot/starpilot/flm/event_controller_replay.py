@@ -625,7 +625,7 @@ class EventControllerReplay:
     from openpilot.starpilot.flm.selected_effects import EffectTrial,EffectReplayTransition
     from openpilot.starpilot.flm.torque_emission_replay import EmissionHistory
     from openpilot.starpilot.lateral.controller_selection import ControllerMode
-    from capnp.lib.capnp import _DynamicStructReader
+    from opendbc.car.structs import CarParams
     from opendbc.car.car_helpers import interfaces
     from abc import ABCMeta
     from collections import OrderedDict
@@ -656,7 +656,7 @@ class EventControllerReplay:
       if type(factory) not in (SelectedControllerFactory,PidControllerFactory):
         return None
       interface_metaclass = type(factory.interface_class)
-      if (type(factory.cp) is not _DynamicStructReader or type(self.emissions.cp) is not _DynamicStructReader or
+      if (type(factory.cp) is not CarParams.Reader or type(self.emissions.cp) is not CarParams.Reader or
           type(factory.mode) not in (str,ControllerMode) or
           (interface_metaclass is not type and interface_metaclass is not ABCMeta) or
           factory.interface_class is not interfaces.get(str(factory.cp.carFingerprint)) or

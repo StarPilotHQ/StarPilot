@@ -4,7 +4,7 @@ import math
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
-import capnp
+import fastcapnp as capnp
 
 from openpilot.common.filter_simple import FirstOrderFilter
 from openpilot.common.realtime import DT_MDL

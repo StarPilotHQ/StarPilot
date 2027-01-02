@@ -695,7 +695,7 @@ class ControllerReplay:
     value. No object identity shortcut, payload flag, global/current cache or
     cached error. Unknown schemas/objects keep the original canonical function.
     """
-    from capnp.lib.capnp import _DynamicStructReader
+
     from opendbc.car import structs
     from openpilot.starpilot.flm.pid_controller_replay import PidControllerFactory
     from openpilot.starpilot.flm.runtime_adapter_registry import car_params_digest
@@ -705,7 +705,7 @@ class ControllerReplay:
     try:
       if (
         (type(self.factory) is SelectedControllerFactory or type(self.factory) is PidControllerFactory)
-        and type(cp) is _DynamicStructReader
+        and type(cp) is structs.CarParams.Reader
         and cp.schema == structs.CarParams.schema
       ):
         raw = cp.as_builder().to_bytes()

@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 
-import capnp
+import fastcapnp as capnp
 from opendbc.car import structs
 from opendbc.car.subaru.stock_aol import qualified
 from opendbc.car.subaru.values import SubaruFlags

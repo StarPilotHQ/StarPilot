@@ -2,7 +2,7 @@ import numpy as np
 import os
 import time
 import threading
-import capnp
+import fastcapnp as capnp
 from collections.abc import Callable
 from enum import Enum
 from dataclasses import replace

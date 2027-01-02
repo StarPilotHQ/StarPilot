@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-import capnp
+import fastcapnp as capnp
 
 from openpilot.cereal import custom
 from tools.ci.custom_schema_contract import CONTRACT, describe, validate
@@ -61,7 +61,7 @@ struct HistoricalLateral @0xc2243c65e0340384 {
     with TemporaryDirectory() as directory:
       path = Path(directory) / 'historical.capnp'
       path.write_text(source)
-      historical = capnp.SchemaParser().load(str(path))
+      historical = capnp.load(str(path))
       old_layout = describe(historical, ['HistoricalLateral'])
       current_layout = describe(custom, ['StarPilotLateralState'])
       old_layout['roots'] = current_layout['roots']
@@ -102,7 +102,7 @@ struct HistoricalSelfdrive @0xf416ec09499d9d19 {
     with TemporaryDirectory() as directory:
       path = Path(directory) / 'historical.capnp'
       path.write_text(source)
-      historical = capnp.SchemaParser().load(str(path), imports=[str(Path(__file__).parents[3] / 'opendbc_repo/opendbc/car')])
+      historical = capnp.load(str(path), imports=[str(Path(__file__).parents[3] / 'opendbc_repo/opendbc/car')])
       old_layout = describe(historical, ['HistoricalSelfdrive'])
       current_layout = describe(custom, ['StarPilotSelfdriveState'])
       old_layout['roots'] = current_layout['roots']
@@ -163,7 +163,7 @@ struct HistoricalModel @0x80ae746ee2596b11 {
     with TemporaryDirectory() as directory:
       path = Path(directory) / 'historical.capnp'
       path.write_text(source)
-      historical = capnp.SchemaParser().load(str(path))
+      historical = capnp.load(str(path))
       old = historical.HistoricalModel.new_message(turnDirection='turnRight')
       with custom.StarPilotModelDataV2.from_bytes(old.to_bytes()) as current:
         self.assertEqual(str(current.turnDirection), 'turnRight')
@@ -189,7 +189,7 @@ struct HistoricalModelStatus @0xa1680744031fdb2d {
     with TemporaryDirectory() as directory:
       path = Path(directory) / 'historical.capnp'
       path.write_text(source)
-      historical = capnp.SchemaParser().load(str(path))
+      historical = capnp.load(str(path))
       old_layout = describe(historical, ['HistoricalModelStatus'])
       current_layout = describe(custom, ['SlcState'])
       # Root renaming is permitted for a reserved slot; its wire meaning is not.
@@ -266,7 +266,7 @@ struct Sample @0xc889677671233ef3 {
       contracts = []
       for child_value, list_value in ((7, 2), (8, 2), (7, 3), (7, 2)):
         path.write_text(source.replace('CHILD_VALUE', str(child_value)).replace('LIST_VALUE', str(list_value)))
-        module = capnp.SchemaParser().load(str(path))
+        module = capnp.load(str(path))
         # A separate parser permits independent revisions of the same type IDs.
         contracts.append(json.loads(json.dumps(describe(module, ['Sample']))))
       self.assertEqual(validate(contracts[3], contracts[0]), [])
@@ -286,9 +286,8 @@ struct DataDefaults @0xc889677671233ef4 {
       parsers = []
       for hex_value in ('0001feff', '0002feff', '0001feff'):
         path.write_text(source.replace('DATA_DEFAULT', hex_value))
-        parser = capnp.SchemaParser()
-        parsers.append(parser)
-        module = parser.load(str(path))
+        module = capnp.load(str(path))
+        parsers.append(module)
         contract = describe(module, ['DataDefaults'])
         # Neither an implicit empty Data default nor an explicit binary default
         # may leak raw bytes into the committed JSON contract.

@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-import capnp
+import fastcapnp as capnp
 
 from opendbc.car.tesla.preap.radar_filters import StuckTrackFilter
 from openpilot.common.filter_simple import FirstOrderFilter

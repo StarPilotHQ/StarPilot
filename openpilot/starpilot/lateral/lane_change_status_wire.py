@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 import struct
 
-import capnp
+import fastcapnp as capnp
 
 from openpilot.cereal import custom
 

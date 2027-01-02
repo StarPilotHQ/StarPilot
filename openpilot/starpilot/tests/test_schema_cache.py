@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-import capnp
+import fastcapnp as capnp
 
 from opendbc.car import structs as car
 from openpilot.common.params import Params
@@ -174,9 +174,8 @@ class TestSchemaCache(unittest.TestCase):
       path = directory / "fixture.capnp"
       path.write_text('@0xabcdefabcdefabcd; struct Root @0xabcdefabcdefabce { child @0 :Choice; ' +
                       'enum Choice @0xabcdefabcdefabcf { ' + member + ' @0; } }')
-      parser = capnp.SchemaParser()
-      parsers.append(parser)
-      modules.append(parser.load(str(path)))
+      modules.append(capnp.load(str(path)))
+      parsers.append(modules[-1])
     return parsers, modules
 
   def test_same_root_id_and_bytes_different_nested_enum_differ(self):
@@ -184,7 +183,7 @@ class TestSchemaCache(unittest.TestCase):
     a, b = (module.Root.schema for module in modules)
     self.assertEqual(a.node.id, b.node.id)
     self.assertEqual(a.node.as_builder().to_bytes(), b.node.as_builder().to_bytes())
-    self.assertNotEqual(a, b)
+    self.assertIsNot(a, b)
     self.assertNotEqual(cache.schema_fingerprint(a), cache.schema_fingerprint(b))
     self.assertEqual(len(parsers), 2)  # keep parser ownership alive through assertions
 
@@ -199,8 +198,7 @@ class TestSchemaCache(unittest.TestCase):
     destination.mkdir()
     shutil.copy(source / "car.capnp", destination / "car.capnp")
     shutil.copytree(source / "include", destination / "include")
-    parser = capnp.SchemaParser()
-    module = parser.load(str(destination / "car.capnp"), imports=[str(destination)])
+    module = capnp.load(str(destination / "car.capnp"), imports=[str(destination)])
     self.assertEqual(cache.schema_fingerprint(module.CarParams.schema), cache.schema_fingerprint(car.CarParams.schema))
     self.assertEqual(module.CarParams.schema.node.id, car.CarParams.schema.node.id)
     with self.assertRaises(ValueError):
@@ -235,9 +233,8 @@ class TestSchemaCache(unittest.TestCase):
       struct Nested @0xabcdefabcdefabd3 {{ values @0 :List(Float64); kind @1 :Kind; }}
       enum Kind @0xabcdefabcdefabd4 {{ {enum_name} @0; }}
     ''')
-    parser = capnp.SchemaParser()
-    module = parser.load(str(path))
-    self.event_parsers.append(parser)
+    module = capnp.load(str(path))
+    self.event_parsers.append(module)
     return module.Event
 
   def event_contract(self, root):

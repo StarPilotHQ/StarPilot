@@ -67,3 +67,17 @@ def test_nonzero_original_profile_without_applied_trace_is_rejected():
   trial=EffectTrial(owner.objective,(.004,),BASE,p.effect_envelope.replay_anchor())
   with pytest.raises(ValueError):
     EffectReplayTransition(trial).source_for_frame(NOW,None)
+
+
+def test_named_values_survive_native_reader():
+  from openpilot.cereal import custom
+  from openpilot.starpilot.flm.learning_wire import _read_named_values
+
+  evidence = custom.LearningControlEvidence.new_message()
+  expected = (('speed', 2.5), ('active', False), ('mode', 'torque'))
+  rows = evidence.init('replayInputs', len(expected))
+  for row, (name, value), field in zip(rows, expected, ('number', 'boolean', 'text'), strict=True):
+    row.name = name
+    setattr(row, field, value)
+  with custom.LearningControlEvidence.from_bytes(evidence.to_bytes()) as reader:
+    assert _read_named_values(reader.replayInputs, len(expected)) == expected

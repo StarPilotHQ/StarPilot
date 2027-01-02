@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import warnings
 
 import pytest
-from capnp.lib.capnp import KjException
+from fastcapnp.lib.capnp import KjException
 
 from opendbc.car import gen_empty_fingerprint, structs
 from opendbc.car.car_helpers import interfaces
@@ -177,17 +177,18 @@ def test_serialization_and_decode_failure_fall_back_to_original_builder(monkeypa
   decoder.from_bytes.assert_called_once()
 
 
-def test_original_builder_write_state_and_repeat_warning_are_unchanged():
+def test_original_builder_remains_writable_and_repeatable():
   cp = profile('toyota')
   with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter('always')
     for _ in range(4):
       assert_equivalent(cp)
     assert not caught
-    cp.to_bytes()
+    first = cp.to_bytes()
     assert not caught
-    cp.to_bytes()
-    assert any('already been written' in str(item.message) for item in caught)
+    assert cp.to_bytes() == first
+    assert len(caught) == 1
+    assert "already called" in str(caught[0].message)
 
 
 def test_lru_bound_oversize_bypass_and_frozen_result():

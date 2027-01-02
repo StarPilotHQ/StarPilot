@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import struct
 
-import capnp
+import fastcapnp as capnp
 from openpilot.cereal import custom
 
 SAFETY_SERVICE = 'aolSafetyWire'

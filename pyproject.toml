@@ -25,12 +25,11 @@ dependencies = [
 
   # core
   "scons",
-  "pycapnp>=2.3.0",
   "numpy >=2.0",
   "pillow",  # Galaxy camera snapshots and Sentry image evidence
 
   # vendored native dependencies
-  "comma-deps-capnproto",
+  "comma-deps-fastcapnp",
   "comma-deps-acados",
   "comma-deps-ffmpeg",
   "comma-deps-zstd",
@@ -189,6 +188,9 @@ exclude = ["openpilot/starpilot/galaxy_bluetooth/vendor"]  # unmodified third-pa
 
 [tool.ty.environment]
 extra-paths = ["opendbc_repo", "msgq_repo", "rednose_repo", "tinygrad_repo", "teleoprtc_repo", "jetlink_repo"]
+
+[tool.ty.analysis]
+replace-imports-with-any = ["fastcapnp", "fastcapnp.**"]
 
 [tool.ty.rules]
 import-not-found = "ignore"  # Cython-compiled modules (.pyx)

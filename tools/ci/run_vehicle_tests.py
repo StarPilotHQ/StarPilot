@@ -731,11 +731,11 @@ def source_provenance():
 
 
 def native_provenance():
-  import capnp.lib.capnp as native_capnp
+  from fastcapnp import _core as native_capnp
   from opendbc.can import packer, parser
   path = Path(native_capnp.__file__).resolve()
   if not any(str(path).endswith(suffix) for suffix in importlib.machinery.EXTENSION_SUFFIXES):
-    raise RuntimeError("Vehicle tests require the native pycapnp extension")
+    raise RuntimeError("Vehicle tests require the native fastcapnp extension")
   expected = ROOT / "opendbc_repo/opendbc/can"
   if Path(packer.__file__).resolve().parent != expected or Path(parser.__file__).resolve().parent != expected:
     raise RuntimeError("Vehicle tests imported CAN code from outside the tracked dependency")

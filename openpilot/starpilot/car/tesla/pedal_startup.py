@@ -2,7 +2,7 @@
 import hashlib
 import struct
 import time
-import capnp
+import fastcapnp as capnp
 
 from opendbc.car import Bus, structs
 from opendbc.car.tesla.preap.pedal_contract import PedalCalibration, PedalFeedback

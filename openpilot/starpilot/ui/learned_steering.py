@@ -3,7 +3,7 @@ import json
 import math
 import time
 
-import capnp
+import fastcapnp as capnp
 from opendbc.car import structs as car
 from openpilot.cereal import log
 from openpilot.starpilot.lateral.delay_preferences import scope

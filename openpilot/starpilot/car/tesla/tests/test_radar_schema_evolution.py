@@ -1,5 +1,5 @@
 """Compiled old/new occupied-field wire checks for optional preAP radar context."""
-import capnp
+import fastcapnp as capnp
 import json
 from pathlib import Path
 
@@ -96,8 +96,7 @@ struct StarPilotCarControl @0x81c2f05a394cf4af {
 def historical(tmp_path):
   path = tmp_path / 'tesla-occupied-fields.capnp'
   path.write_text(HISTORICAL_SCHEMA)
-  parser = capnp.SchemaParser()
-  yield parser.load(str(path)).StarPilotCarControl
+  yield capnp.load(str(path)).StarPilotCarControl
 
 
 def populated(schema):
