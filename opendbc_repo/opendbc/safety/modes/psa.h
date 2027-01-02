@@ -8,10 +8,7 @@
 #define PSA_HS2_DYN_ABR_38D       909U  // RX from UC_FREIN, speed
 #define PSA_HS2_DAT_MDD_CMD_452   1106U  // RX from BSI, cruise state
 #define PSA_DAT_BSI               1042U  // RX from BSI, brake
-#define PSA_DYN_CMM               520U  // RX from CMM, gas pedal
-#define PSA_HS2_DYN_ABR_38D       909U  // RX from UC_FREIN, speed
-#define PSA_HS2_DAT_MDD_CMD_452   1106U  // RX from BSI, cruise state
-#define PSA_DAT_BSI               1042U  // RX from BSI, brake
+#define PSA_DRIVER                1390U  // RX from XXX, gas pedal
 #define PSA_LANE_KEEP_ASSIST      1010U  // TX from OP,  EPS
 
 // CAN bus
@@ -26,7 +23,8 @@
   {.msg = {{PSA_HS2_DYN_ABR_38D, PSA_MAIN_BUS, 8, 25U, .max_counter = 15U}, { 0 }, { 0 }}},  /* speed */ \
   {.msg = {{PSA_STEERING_ALT, (angle_bus), 7, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* steering angle */ \
   {.msg = {{PSA_STEERING, PSA_MAIN_BUS, 7, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* driver torque */ \
-  {.msg = {{PSA_DYN_CMM, PSA_MAIN_BUS, 8, 100U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
+  {.msg = {{PSA_DRIVER, PSA_CAM_BUS, 6, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true},  /* gas pedal, length varies by car */ \
+           {PSA_DRIVER, PSA_CAM_BUS, 7, 10U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }}}, \
   {.msg = {{PSA_DAT_BSI, PSA_CAM_BUS, 8, 20U, .ignore_checksum = true, .ignore_counter = true, .ignore_quality_flag = true}, { 0 }, { 0 }}},  /* brake */
 
 static uint8_t psa_get_counter(const CANPacket_t *msg) {
@@ -95,8 +93,8 @@ static void psa_rx_hook(const CANPacket_t *msg) {
   if (msg_matches(msg, PSA_DAT_BSI, PSA_CAM_BUS)) {
     safety.brake_pressed = (msg->data[0U] >> 5U) & 1U;  // P013_MainBrake
   }
-  if (msg_matches(msg, PSA_DYN_CMM, PSA_MAIN_BUS)) {
-    safety.gas_pressed = msg->data[3] > 0U;  // P002_Com_rAPP
+  if (msg_matches(msg, PSA_DRIVER, PSA_CAM_BUS)) {
+    safety.gas_pressed = msg->data[3] > 0U;  // GAS_PEDAL
   }
 }
 

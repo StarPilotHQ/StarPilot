@@ -67,8 +67,8 @@ class TestPsaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
     return self.packer.make_can_msg_safety("Dat_BSI", self.CAM_BUS, values)
 
   def _user_gas_msg(self, gas):
-    values = {"P002_Com_rAPP": int(gas * 100)}
-    return self.packer.make_can_msg_safety("Dyn_CMM", self.MAIN_BUS, values)
+    values = {"GAS_PEDAL": int(gas * 100)}
+    return self.packer.make_can_msg_safety("DRIVER", self.CAM_BUS, values)
 
   def test_rx_hook(self):
     # speed
@@ -103,6 +103,13 @@ class TestPsaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       if raw == 0xFFFF:
         self.assertFalse(self.safety.get_controls_allowed())
         self.assertTrue(self._rx(self._speed_msg(0)))
+
+  def test_gas_msg_lengths(self):
+    for length in (6, 7):
+      self._reset_safety_hooks()
+      for gas in (1, 0):
+        self.assertTrue(self._rx(common.make_msg(self.CAM_BUS, 0x56E, dat=bytes([0, 0, 0, gas]).ljust(length, b"\x00"))))
+        self.assertEqual(gas, self.safety.get_gas_pressed_prev())
 
   def test_angle_cmd_when_enabled(self):
     # lateral accel and jerk limits, safety allows one CAN unit of tolerance
