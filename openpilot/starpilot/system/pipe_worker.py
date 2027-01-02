@@ -18,7 +18,7 @@ def spawn(unit: str, module: str, popen=subprocess.Popen):
   from openpilot.common.basedir import BASEDIR
   return popen(['sudo', '-n', 'systemd-run', '--quiet', '--pipe', '--wait', '--collect', f'--unit={unit}',
                 '--property=TimeoutStopSec=8', '--property=KillMode=control-group', '--working-directory=' + str(BASEDIR),
-                sys.executable, '-u', '-m', module], cwd=BASEDIR,
+                sys.executable, '-B', '-u', '-m', module], cwd=BASEDIR,
                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True)
 
 
