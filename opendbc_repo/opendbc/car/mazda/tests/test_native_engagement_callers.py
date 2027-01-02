@@ -31,7 +31,7 @@ def test_longitudinal_cancel_assignment_keeps_lateral_actual_callers(identity, m
 
 @pytest.fixture(scope='module')
 def armed_intent_decoder(tmp_path_factory):
-  import capnproto
+  import fastcapnp
   from openpilot.common.basedir import BASEDIR
 
   root = Path(BASEDIR)
@@ -48,9 +48,9 @@ extern "C" bool mazda_test_armed(const unsigned char *data, size_t size, uint64_
   library = tmp / 'armed_intent.so'
   generated = [root / ('openpilot/cereal/gen/cpp/' + name + '.capnp.c++') for name in ('custom', 'car')]
   subprocess.run(['c++', '-std=c++17', '-O1', '-shared', '-fPIC', '-Wall', '-Werror', '-I', str(root),
-                  '-I', str(root / 'openpilot/cereal/gen/cpp'), '-I', capnproto.INCLUDE_DIR,
-                  str(source), *map(str, generated), '-L', capnproto.LIB_DIR, '-lcapnp', '-lkj',
-                  '-Wl,-rpath,' + capnproto.LIB_DIR, '-o', str(library)], check=True, timeout=40)
+                  '-I', str(root / 'openpilot/cereal/gen/cpp'), '-I', fastcapnp.INCLUDE_DIR,
+                  str(source), *map(str, generated), *fastcapnp.SOURCES,
+                  '-o', str(library)], check=True, timeout=40)
   host = ctypes.CDLL(str(library))
   armed = host.mazda_test_armed
   armed.argtypes = (ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64, ctypes.c_char_p)

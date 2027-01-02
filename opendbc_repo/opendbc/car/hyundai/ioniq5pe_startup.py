@@ -1,4 +1,4 @@
-from capnp.lib.capnp import _DynamicStructBuilder
+from opendbc.car.structs import CarParams
 from copy import deepcopy
 from enum import Enum
 import threading
@@ -153,7 +153,7 @@ class PEPendingStartup:
       pass
     matches = self.owner.cp.to_dict() == self.snapshot == cp.to_dict()
     self._prepared_cp_comparison = None
-    if (matches and type(self.owner.cp) is _DynamicStructBuilder and type(cp) is _DynamicStructBuilder and
+    if (matches and type(self.owner.cp) is CarParams.Builder and type(cp) is CarParams.Builder and
         _plain_configuration(self.snapshot)):
       try:
         self._prepared_cp_comparison = (self.owner.cp, cp, deepcopy(self.snapshot),

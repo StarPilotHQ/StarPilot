@@ -1,7 +1,7 @@
 """Selected CANFD safety slot, retaining the exact captured-startup topology."""
 from functools import lru_cache
 
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+
 
 from opendbc.car.structs import CarParams
 from opendbc.car.hyundai.values import CAR, HyundaiFlags
@@ -86,13 +86,13 @@ def _config_index_for_bytes(key):
 
 
 def config_index(cp):
-  if type(cp) in (_DynamicStructBuilder, _DynamicStructReader):
+  if type(cp) in (CarParams.Builder, CarParams.Reader):
     configs = cp.safetyConfigs
     if len(configs) == 1:
       return 0 if configs[0].safetyModel == CarParams.SafetyModel.hyundaiCanfd else None
     if cp.schema == CarParams.schema and len(configs) == 2:
       try:
-        snapshot = cp.copy() if type(cp) is _DynamicStructBuilder else cp.as_builder()
+        snapshot = cp.copy() if type(cp) is CarParams.Builder else cp.as_builder()
         key = snapshot.to_bytes()
         if len(key) <= 65536:
           return _config_index_for_bytes(key)

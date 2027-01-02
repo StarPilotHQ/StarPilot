@@ -1,7 +1,7 @@
 """Bounded reuse of static configuration predicates for exact CarParams snapshots."""
 from functools import lru_cache, wraps
 
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+
 from opendbc.car.structs import CarParams
 
 
@@ -15,11 +15,11 @@ def cached_config(check):
   @wraps(check)
   def cached(cp, *args, **kwargs):
     cp_type = type(cp)
-    if cp_type is _DynamicStructBuilder or cp_type is _DynamicStructReader:
+    if cp_type is CarParams.Builder or cp_type is CarParams.Reader:
       try:
         if cp.schema == CarParams.schema:
           # Serializing a copy preserves the original builder's write state.
-          snapshot = cp.copy() if cp_type is _DynamicStructBuilder else cp.as_builder()
+          snapshot = cp.copy() if cp_type is CarParams.Builder else cp.as_builder()
           key = snapshot.to_bytes()
           if len(key) <= 64 * 1024:
             return from_bytes(key, args, tuple(sorted(kwargs.items())))

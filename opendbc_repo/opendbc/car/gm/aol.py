@@ -3,7 +3,7 @@
 import math
 from functools import lru_cache
 
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+
 from opendbc.car.gm.cancel_remap import aol_enabled, valid_alternative_experience
 
 from opendbc.car.structs import CarParams
@@ -114,12 +114,12 @@ def _qualified_gm_bytes(key: bytes) -> bool:
 
 def qualified_gm(cp) -> bool:
   cp_type = type(cp)
-  if cp_type is _DynamicStructBuilder or cp_type is _DynamicStructReader:
+  if cp_type is CarParams.Builder or cp_type is CarParams.Reader:
     try:
       if cp.schema == CarParams.schema:
         if cp.brand != 'gm':
           return False
-        snapshot = cp.copy() if cp_type is _DynamicStructBuilder else cp.as_builder()
+        snapshot = cp.copy() if cp_type is CarParams.Builder else cp.as_builder()
         key = snapshot.to_bytes()
         if len(key) <= 64 * 1024:
           return _qualified_gm_bytes(key)

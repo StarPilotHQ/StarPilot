@@ -1,5 +1,5 @@
 from math import isfinite
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+
 
 from opendbc.car import structs
 from opendbc.car.hyundai.values import CAR, EV6_2026_HDA2_CAMERA_FW, EV6_2026_HDA2_RADAR_FW
@@ -67,7 +67,7 @@ def qualified(cp):
       abs(deprecated.vEgoStopping - .3) > 1e-6 or abs(deprecated.stoppingDecelRate - .4) > 1e-6 or
       abs(cp.longitudinalActuatorDelay - .35) > 1e-6):
     return False
-  if not wind and type(cp) in (_DynamicStructBuilder, _DynamicStructReader) and cp.schema == structs.CarParams.schema:
+  if not wind and type(cp) in (structs.CarParams.Builder, structs.CarParams.Reader) and cp.schema == structs.CarParams.schema:
     return metadata_qualified(cp)
   stock = copy_cp(cp)
   stock.alternativeExperience = 0

@@ -4,7 +4,7 @@ import hashlib
 import math
 import struct
 
-from capnp import KjException
+from fastcapnp import KjException
 
 from opendbc.car import structs
 from opendbc.car.tesla.preap.aol import qualified as stock_qualified

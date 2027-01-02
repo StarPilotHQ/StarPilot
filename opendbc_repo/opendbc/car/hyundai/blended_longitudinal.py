@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from enum import Enum
 from functools import lru_cache
 
-from capnp.lib.capnp import _DynamicStructBuilder, _DynamicStructReader
+
 
 from opendbc.car.hyundai.values import CAR, is_blended, HyundaiFlags, HyundaiSafetyFlags
 
@@ -569,9 +569,9 @@ def _mixed_startup_for_bytes(key, is_release, allow_marked):
 
 def mixed_startup_qualified(cp, *, is_release=False, allow_marked=False):
   from opendbc.car import structs
-  if type(cp) in (_DynamicStructBuilder, _DynamicStructReader) and cp.schema == structs.CarParams.schema:
+  if type(cp) in (structs.CarParams.Builder, structs.CarParams.Reader) and cp.schema == structs.CarParams.schema:
     try:
-      snapshot = cp.copy() if type(cp) is _DynamicStructBuilder else cp.as_builder()
+      snapshot = cp.copy() if type(cp) is structs.CarParams.Builder else cp.as_builder()
       key = snapshot.to_bytes()
       if len(key) <= 65536:
         return _mixed_startup_for_bytes(key, is_release, allow_marked)
