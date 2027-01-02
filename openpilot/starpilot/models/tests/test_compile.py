@@ -177,6 +177,13 @@ class CompileTest(unittest.TestCase):
     args = model_compiler.parse_args(["--example", "--version", "v15"])
     self.assertEqual((args.model, args.version, args.frame_skip), ("example", "v15", None))
 
+  def test_device_kernels_compile_with_mesa(self):
+    with patch.dict(os.environ):
+      os.environ.pop("DEV", None)
+      self.assertEqual(model_compiler.compile_env()["DEV"], "QCOM:IR3")
+      env = model_compiler.compile_env(gpu=True)
+    self.assertEqual((env["DEV"], env["WARP_DEV"]), ("USB+AMD:LLVM;QCOM:IR3", "QCOM"))
+
   def test_failed_compile_preserves_existing_output(self):
     with tempfile.TemporaryDirectory() as temporary:
       root = Path(temporary)

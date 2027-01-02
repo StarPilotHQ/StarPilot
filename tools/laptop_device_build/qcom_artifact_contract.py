@@ -12,7 +12,7 @@ import sys
 import tempfile
 
 VERSION = 1
-FLAGS = "DEV=QCOM IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1"
+FLAGS = "DEV=QCOM:IR3 IMAGE=1 FLOAT16=1 NOLOCALS=1 JIT_BATCH_SIZE=0 OPENPILOT_HACKS=1"
 MODEL_DIR = Path("openpilot/selfdrive/modeld/models")
 COMPATIBILITY_SOURCE = "tinygrad_repo/tinygrad/runtime/ops_qcom.py"
 MAX_COMPATIBILITY_FILES = 8

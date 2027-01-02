@@ -12,6 +12,8 @@ import threading
 import time
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from openpilot.starpilot.system import services
+
 
 LAN = tuple(ip_network(value) for value in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16'))
 
@@ -149,7 +151,7 @@ def _wifi_history(run, hotspot, netwatch):
   lines.append('wlan0 events (last 2 hours, up to 400 journal records read)')
   try:
     sources = [arg for name in WIFI_IDENTIFIERS for arg in ('-t', name)]
-    result = run(['journalctl', '--no-pager', '--quiet', *sources, '--since', '-2h', '-n', '400', '-o', 'json',
+    result = run([*services.journal(), '--no-pager', '--quiet', *sources, '--since', '-2h', '-n', '400', '-o', 'json',
                   '--output-fields=MESSAGE'], capture_output=True, timeout=3, check=True)
     events, drops = [], 0
     for raw in result.stdout.splitlines()[-400:]:
@@ -258,9 +260,12 @@ def _service_capture(run, unit, pattern, label):
   state = 'unavailable'
   details = []
   try:
-    result = run(['systemctl', 'show', unit, '--property=ActiveState,SubState,Result,NRestarts,ExecMainStatus'],
-                 capture_output=True, timeout=1, check=True)
-    for line in result.stdout.decode('ascii', errors='replace').splitlines()[:12]:
+    if services.runit():
+      shown = 'ActiveState=' + services.state(unit, run)
+    else:
+      shown = run(['systemctl', 'show', unit, '--property=ActiveState,SubState,Result,NRestarts,ExecMainStatus'],
+                  capture_output=True, timeout=1, check=True).stdout.decode('ascii', errors='replace')
+    for line in shown.splitlines()[:12]:
       if re.fullmatch(r'(?:ActiveState|SubState|Result)=[a-z][a-z0-9-]{0,39}|(?:NRestarts|ExecMainStatus)=[0-9]{1,10}', line):
         if line.startswith('ActiveState='):
           state = line.split('=', 1)[1]
@@ -270,7 +275,7 @@ def _service_capture(run, unit, pattern, label):
     pass
   lines = [f'{label}: {state}', *details, 'Recent service events (last 2 hours, up to 120 journal records read)']
   try:
-    result = run(['journalctl', '--no-pager', '--quiet', '-u', unit, '--since', '-2h',
+    result = run([*services.journal(), '--no-pager', '--quiet', '-u', unit, '--since', '-2h',
                   '-n', '120', '-o', 'json', '--output-fields=MESSAGE'],
                  capture_output=True, timeout=2, check=True)
     events = []

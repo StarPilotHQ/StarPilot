@@ -108,6 +108,7 @@ def test_projection_keeps_shared_camera_choice_and_passes_it_to_actual_camera(ch
   state=OnroadState(True,True,20.,80.,SpeedLimitObservation(),appearance=projected,reverse_driver_camera=True)
   view=ProjectionOnroad.__new__(ProjectionOnroad)
   view.camera=Mock(stream_type=large.NARROW_ROAD_CAM)
+  view.onroad=NS(projection_layers=None)
   view._camera_layer(rl.Rectangle(0,0,2880,1080),state)
   kwargs=view.camera.render_camera_model_layer.call_args.kwargs
   assert kwargs['camera_view'] is choice and kwargs['reverse_driver'] is True

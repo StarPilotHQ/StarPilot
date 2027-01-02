@@ -7,6 +7,8 @@ import subprocess
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 
+from openpilot.starpilot.system import services
+
 ADAPTER_FIELDS = ("Address", "Powered", "Discoverable", "Pairable", "Discovering", "Class", "UUIDs")
 DEVICE_FIELDS = ("Paired", "Bonded", "Trusted", "Blocked", "Connected", "LegacyPairing", "ServicesResolved", "Class", "Icon", "UUIDs")
 MAX_DEVICES = 32
@@ -29,6 +31,16 @@ def _text(run: Callable, args: list[str], timeout: float) -> str:
 
 
 def objects(run: Callable = subprocess.run) -> dict:
+  if services.runit():  # no busctl
+    from openpilot.starpilot.bluetooth.owner import BlueZ, BluetoothRejected, BluetoothUnavailable
+    try:
+      client = BlueZ()
+      try:
+        return client._objects(timeout=3)
+      finally:
+        client.close()
+    except (BluetoothRejected, BluetoothUnavailable) as error:
+      raise ValueError(str(error)) from error
   raw = _text(run, ["busctl", "--system", "--json=short", "call", "org.bluez", "/", "org.freedesktop.DBus.ObjectManager",
                     "GetManagedObjects"], 3)
   data = _plain(json.loads(raw))
@@ -82,7 +94,7 @@ def collect(config: dict, run: Callable = subprocess.run) -> dict:
     except (OSError, subprocess.SubprocessError, ValueError) as error:
       return error
 
-  journal = ["journalctl", "--no-pager", "-q", "-o", "short-iso-precise", "--since", "-12h", "-n", str(JOURNAL_LINES), "-u", "bluetooth"]
+  journal = [*services.journal(), "--no-pager", "-q", "-o", "short-iso-precise", "--since", "-12h", "-n", str(JOURNAL_LINES), "-u", "bluetooth"]
   with ThreadPoolExecutor(max_workers=3) as pool:
     found, rfkill, log = (pool.submit(guarded, read) for read in (
       lambda: objects(run), lambda: _text(run, ["rfkill", "list", "bluetooth"], 2), lambda: _text(run, journal, 3)))

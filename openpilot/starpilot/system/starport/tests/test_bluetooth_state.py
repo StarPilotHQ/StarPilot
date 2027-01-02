@@ -29,6 +29,23 @@ def test_collect_marks_the_chosen_car_and_drops_other_names():
   assert state["rfkill"] == ["0: hci0: Bluetooth"] and state["bluetoothLog"] == ["bluetoothd: Host is down"]
 
 
+def test_objects_come_from_dbus_without_busctl(monkeypatch):
+  from openpilot.starpilot.bluetooth import owner
+  asked = []
+
+  class BlueZ:
+    def _objects(self, timeout):
+      asked.append(timeout)
+      return {"/org/bluez/hci0": {}}
+
+    def close(self):
+      asked.append("closed")
+
+  monkeypatch.setattr(bluetooth_state.services, "runit", lambda: True)
+  monkeypatch.setattr(owner, "BlueZ", BlueZ)
+  assert bluetooth_state.objects() == {"/org/bluez/hci0": {}} and asked == [3, "closed"]
+
+
 def test_collect_reports_bluez_unavailable():
   def broken(args, **_):
     raise FileNotFoundError(args[0])

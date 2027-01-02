@@ -127,6 +127,8 @@ def test_dsp_cores_bind_dsp_networks_without_loading_opencv_models():
 @pytest.mark.parametrize('version,model,expected', [
   ('20.8.4', 'comma tici', True), ('20.8.4', 'comma tizi', True), ('20.8.4', 'comma mici', True),
   ('20.8.4', 'comma tici2', False), ('20.8.4', 'unknown', False), ('20.8.3', 'comma mici', True), ('20.8', 'comma mici', False),
+  ('21.0.1', 'comma tici', True), ('21.0.1', 'comma tizi', True), ('21.0.1', 'comma mici', True),
+  ('21.0.1', 'comma tici2', False), ('21.0.1', 'unknown', False), ('21', 'comma mici', False),
 ])
 def test_supported_devices(version, model, expected, monkeypatch):
   files = {'/VERSION': version + '\n', '/sys/firmware/devicetree/base/model': model + '\x00'}

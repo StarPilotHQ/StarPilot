@@ -203,7 +203,8 @@ def _pip_gamma():
   return np.linspace(0, 1, 16385, dtype=np.float32) ** (1 / 1.28)
 
 
-def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert, gain, saturation, highlight=False):
+def _curved_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert, gain, saturation, highlight=False):
+  """The comma 4's rounded camera panel, sampled and shaded in native code when it is built."""
   stride, frame_height, uv_offset = frame.stride, frame.height, frame.uv_offset
   data = np.frombuffer(frame.data, dtype=np.uint8)
   if not 0 < frame.width <= stride or frame_height <= 0 or stride % 2 or frame_height % 2:
@@ -239,6 +240,78 @@ def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert
   out[:, :, :3] = np.rint(255*np.clip(rgb, 0, 1)*opacity[:, :, None])
   out[:, :, 3] = np.rint(255*opacity)
   return out
+
+
+RIM_COLOR = (.48, .70, 1.)
+_GAMMA = ((np.arange(256, dtype=np.float32) / 255) ** (1 / 1.28)).astype(np.float32)
+_PRESERVE = _smoothstep(.95, 1, _GAMMA).astype(np.float32)        # by the brightest channel, before the gain
+_PRESERVE_FROM = int(np.flatnonzero(_PRESERVE > 0)[0])
+
+
+@lru_cache(maxsize=12)
+def _pip_look(width, height, shape, highlight=False):
+  """Per pixel, for the software bubble: rgb * scale + offset (shade, glass highlight and rim at once), then 255 * opacity."""
+  _, _, shade, glare, rim, opacity = _pip_grid(width, height, shape)
+  glare = glare if highlight else np.float32(0)
+  shade = np.broadcast_to(np.asarray(shade, np.float32) * (1 - rim), (height, width))
+  offset = np.asarray(glare, np.float32)[..., None] * (1 - rim[..., None]) + np.array(RIM_COLOR, np.float32) * rim[..., None]
+  scale3 = np.ascontiguousarray(np.repeat(shade[..., None], 3, 2), np.float32)
+  offset = np.ascontiguousarray(np.broadcast_to(offset, (height, width, 3)), np.float32)
+  opacity3 = np.ascontiguousarray(np.repeat((255 * opacity)[..., None], 3, 2), np.float32)
+  return scale3, offset, opacity3, np.rint(255 * opacity).astype(np.uint8)
+
+
+@lru_cache(maxsize=8)
+def _pip_maps(width, height, shape, crop_x, crop_y, crop_size, invert):
+  """OpenCV remap tables (luma, then chroma) for this crop: bilinear taps at pixel centers, as the shader samples."""
+  import cv2
+  u, v, *_ = _pip_grid(width, height, shape)
+  x = np.broadcast_to(crop_x + crop_size * (1 - u if invert else u), (height, width)).astype(np.float32)
+  y = np.broadcast_to(crop_y + crop_size * v, (height, width)).astype(np.float32)
+  luma = cv2.convertMaps(x - .5, y - .5, cv2.CV_16SC2)
+  chroma = cv2.convertMaps(x / 2 - .5, y / 2 - .5, cv2.CV_16SC2)
+  return luma, chroma
+
+
+def _software_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert, gain, saturation, highlight=False):
+  """The bubble's premultiplied RGBA from an NV12 camera frame: the PiP shader's look, with OpenCV doing the per-pixel work."""
+  if shape == "curved":
+    return _curved_pip(frame, width, height, shape, crop_x, crop_y, crop_size, invert, gain, saturation, highlight)
+  import cv2
+  stride, frame_height, uv_offset = frame.stride, frame.height, frame.uv_offset
+  data = np.frombuffer(frame.data, dtype=np.uint8)
+  if not 0 < frame.width <= stride or frame_height <= 0 or stride % 2 or frame_height % 2:
+    return None
+  if uv_offset < stride * frame_height or data.size < uv_offset + stride * (frame_height // 2):
+    return None
+  y_plane = data[:stride*frame_height].reshape(frame_height, stride)
+  uv = data[uv_offset:uv_offset+stride*(frame_height//2)].reshape(frame_height//2, stride//2, 2)
+  (luma_map, luma_fraction), (chroma_map, chroma_fraction) = _pip_maps(width, height, shape, float(crop_x), float(crop_y),
+                                                                       float(crop_size), bool(invert))
+  luma = cv2.remap(y_plane, luma_map, luma_fraction, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+  chroma = cv2.remap(uv, chroma_map, chroma_fraction, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+  # Full-range BT.601 (OpenCV's YCrCb is the same matrix), then the shader's 1/1.28 gamma as a table to floats in 0..1.
+  cb, cr = cv2.split(chroma)
+  rgb8 = cv2.cvtColor(cv2.merge((luma, cr, cb)), cv2.COLOR_YCrCb2RGB)
+  rgb = cv2.LUT(rgb8, _GAMMA)
+  gains = np.asarray(gain, dtype=np.float32) ** (1/1.28)
+  if not np.allclose(gains, 1):
+    # Near-white pixels keep their color: per channel, rgb * (gain + preserve * (1 - gain)).
+    r, g, b = cv2.split(rgb8)
+    brightest = cv2.max(cv2.max(r, g), b)
+    if int(brightest.max()) >= _PRESERVE_FROM:
+      preserve = cv2.LUT(brightest, _PRESERVE)
+      rgb = cv2.multiply(rgb, cv2.merge([preserve * (1 - gain) + gain for gain in gains.tolist()]))
+    else:
+      rgb = cv2.multiply(rgb, (*gains.tolist(), 0.))  # ty: ignore[no-matching-overload]  # OpenCV takes a scalar tuple
+  if saturation != 1.0:
+    weights = np.array((.299, .587, .114), np.float32)
+    rgb = cv2.transform(rgb, saturation * np.eye(3, dtype=np.float32) + (1 - saturation) * np.tile(weights, (3, 1)))
+  scale3, offset, opacity3, alpha = _pip_look(width, height, shape, bool(highlight))
+  rgb = cv2.add(cv2.multiply(rgb, scale3), offset)
+  np.clip(rgb, 0, 1, out=rgb)
+  colors = cv2.multiply(rgb, opacity3, dtype=cv2.CV_8U)
+  return cv2.merge((colors, alpha))
 
 
 
@@ -413,16 +486,17 @@ class PiPRenderer:
       gain = self._white_balance.update(side, frame, crop, observed_now) if balanced else NEUTRAL_GAIN
       saturation = WB_SATURATION if balanced else 1.0
       pixels = None
-      if software:
+      if software and self.shape == "curved":
+        # The panel covers the road, so it needs its pixels before the road is skipped.
         pixels = self._software_pixels(frame, rect, crop, invert, gain, saturation, side, highlight)
         if pixels is None:
-          if self.shape == "curved":
-            return "no_frame"
-          continue
+          return "no_frame"
 
-      def draw(rect=rect, crop=crop, warning=warning, gain=gain, saturation=saturation, pixels=pixels):
+      def draw(rect=rect, crop=crop, warning=warning, gain=gain, saturation=saturation, pixels=pixels, side=side):
         if pixels is not None:
-          self._draw_software(pixels, rect, warning)
+          self._draw_pixels(pixels, rect, warning, side)
+        elif software:
+          self._draw_software(frame, rect, crop, invert, warning, gain, saturation, side, highlight)
         else:
           assert shader is not None and texture is not None
           self._draw(shader, texture, frame, rect, crop.x, crop.y, crop.size, invert, warning=warning, gain=gain,
@@ -432,6 +506,29 @@ class PiPRenderer:
       else:
         submit(f"pip_{side}", draw)
     return "rendered"
+
+  def _bubble_key(self, frame, rect, crop, invert, gain, saturation, highlight=False) -> tuple | None:
+    """The software bubble's (width, height, cache key), or None when it has no pixels."""
+    from openpilot.starpilot.ui.render_target import matrix_ready, modelview_scale
+    # Output size; headless, the matrix still holds the draw scale.
+    scale_x, scale_y = modelview_scale() if matrix_ready() else (1., 1.)
+    width, height = round(rect.width * (scale_x or 1)), round(rect.height * (scale_y or 1))
+    if width <= 0 or height <= 0:
+      return None
+    return width, height, (self._stream_generation, frame.frame_id, width, height, crop.x, crop.y, crop.size, invert, gain, saturation, highlight)
+
+  def _draw_software(self, frame, rect, crop, invert, warning, gain, saturation, side, highlight=False):
+    sized = self._bubble_key(frame, rect, crop, invert, gain, saturation, highlight)
+    if sized is None:
+      return
+    width, height, key = sized
+    cached = self._software_frames.get(side)
+    if cached is None or cached[0] != key:
+      pixels = _software_pip(frame, width, height, self.shape, crop.x, crop.y, crop.size, invert, gain, saturation, highlight)
+      if pixels is None:
+        return
+      cached = self._software_frames[side] = (key, pixels)
+    self._draw_pixels(cached[1], rect, warning, side)
 
   def _software_pixels(self, frame, rect, crop, invert, gain, saturation, side, highlight):
     width, height = round(rect.width), round(rect.height)
@@ -443,18 +540,19 @@ class PiPRenderer:
       pixels = _software_pip(frame, width, height, self.shape, crop.x, crop.y, crop.size, invert, gain, saturation, highlight)
       if pixels is None:
         return
-      if self.shape == "curved":
-        # Premultiplied corners resolve to black on the full-screen panel.
-        pixels[:, :, 3] = 255
+      # Premultiplied corners resolve to black on the full-screen panel.
+      pixels[:, :, 3] = 255
       self._software_frames[side] = (key, pixels)
       return pixels
     return cached[1]
 
-  def _draw_software(self, pixels, rect, warning):
+  def _draw_pixels(self, pixels, rect, warning, side):
     height, width = pixels.shape[:2]
     target = rl.Rectangle(rect.x, rect.y, rect.width, rect.height)
-    rl.cpu.target_raylib()
-    rl.cpu.blit(pixels, width, height, 4*width, False, rl.Rectangle(0, 0, width, height), target, rl.Vector2(0, 0), 0., rl.WHITE, False)
+    sink = getattr(self, 'projection_sink', None)
+    if sink is None or not sink(f"pip_{side}", pixels, target):
+      rl.cpu.target_raylib()
+      rl.cpu.blit(pixels, width, height, 4*width, False, rl.Rectangle(0, 0, width, height), target, rl.Vector2(0, 0), 0., rl.WHITE, False)
     self._draw_outline(rect, target, warning)
 
   def _draw(self, shader: rl.Shader, texture: rl.Texture, frame, rect: Rect,

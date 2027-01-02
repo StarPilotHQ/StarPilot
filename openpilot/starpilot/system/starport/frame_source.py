@@ -1,6 +1,6 @@
 """Bounded shared-memory handoff of UI frames from the render thread to starportd.
 
-One fixed ``/dev/shm`` file holds a small header and a single frame slot:
+One fixed-size ``/dev/shm`` file holds a small header and the frame pixels:
 
 * The consumer (starportd) creates the file, writes the frame geometry it
   wants (the negotiated video size and the receiver's margins) and keeps
@@ -10,25 +10,31 @@ One fixed ``/dev/shm`` file holds a small header and a single frame slot:
   per frame. Only while it is in the future, and at most at the requested rate,
   does it GPU-scale the UI into the requested geometry, read it back and publish
   it under a sequence lock (odd while writing).
-* There is exactly one slot: an unconsumed frame is simply overwritten, so a
-  slow encoder or head unit can never build a backlog or stall rendering.
+* Version 1 copies a single slot into an owned snapshot. The car renderer
+  uses version 2 with three slots. A view of a borrowed slot keeps its storage
+  reserved, including when retained for diagnostics. The producer can reuse
+  any unreserved slot and skips publication if all are busy.
 * Frames are RGBA, or NV12 (the encoder's own layout, 1.5 bytes per pixel) when
-  the consumer asks for it with ``FLAG_NV12`` and the producer can convert on
-  the GPU. Each published frame records its format, so a producer that only
-  does RGBA (the comma's own UI, for mirroring) still works.
+  the consumer asks for it with ``FLAG_NV12`` and the producer can make it.
+  Each published frame records its format, so a producer that only does RGBA
+  (the comma's own UI, for mirroring) still works.
 
 Timestamps are ``time.monotonic_ns()`` (CLOCK_MONOTONIC), comparable across
-processes on Linux. No locks are shared across processes; a torn read is
-detected by the sequence number and retried by the consumer.
+processes on Linux. Version 1 detects torn reads by sequence number. Version 2
+uses nonblocking file locks to coordinate publication and reservations.
 """
 
 from __future__ import annotations
 
+import ctypes
+import fcntl
 import math
 import mmap
 import os
 import struct
+import tempfile
 import time
+import weakref
 from dataclasses import dataclass
 
 DEFAULT_PATH = "/dev/shm/starpilot_starport_frame"
@@ -59,6 +65,14 @@ _DEMAND = struct.Struct("<Q")
 # Optional consumer heartbeat in unused header space; older consumers leave it zero.
 _SENT_OFFSET = _HEADER.size
 _SENT = struct.Struct("<Q")
+
+# The separately spawned car renderer supports three payload slots. A short
+# flock protects slot selection and reader reservations across processes.
+RING_VERSION = 2
+SLOT_SIZE = FILE_SIZE - HEADER_SIZE
+RING_SIZE = HEADER_SIZE + 3 * SLOT_SIZE
+_SLOT_OFFSET = _SENT_OFFSET + _SENT.size
+_PIN_OFFSET = _SLOT_OFFSET + 1
 
 
 def frame_bytes(width: int, height: int, pixel_format: int) -> int:
@@ -94,7 +108,7 @@ class FrameRequest:
 
 @dataclass(frozen=True)
 class Frame:
-  data: bytes
+  data: bytes | memoryview
   width: int
   height: int
   captured_ns: int
@@ -114,7 +128,7 @@ def luma_summary(frame: Frame, left: int, top: int, width: int, height: int) -> 
   samples = bytearray()
   for y in range(top, bottom, LUMA_STEP):
     row = y * frame.width * bpp
-    samples += frame.data[row + left * bpp + channel:row + right * bpp:LUMA_STEP * bpp]
+    samples.extend(bytes(frame.data[row + left * bpp + channel:row + right * bpp:LUMA_STEP * bpp]))
   if not samples:
     return {}
   count = len(samples)
@@ -156,14 +170,26 @@ def fit_content(source_w: int, source_h: int, width: int, height: int, margin_w:
 class FrameConsumer:
   """starportd side: owns the file, publishes demand, reads the latest frame."""
 
-  def __init__(self, path: str = DEFAULT_PATH):
+  def __init__(self, path: str = DEFAULT_PATH, *, borrow_frames: bool = False):
     self.path = path
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    self.borrow_frames = borrow_frames
+    self._leases: dict[int, weakref.ReferenceType] = {}
+    # Each session owns its inode; retained frames from a prior session stay valid.
+    temporary = None
+    if borrow_frames:
+      self.fd, temporary = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)))
+    else:
+      self.fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-      os.ftruncate(fd, FILE_SIZE)
-      self.mm = mmap.mmap(fd, FILE_SIZE)
-    finally:
-      os.close(fd)
+      os.ftruncate(self.fd, RING_SIZE if borrow_frames else FILE_SIZE)
+      self.mm = mmap.mmap(self.fd, 0)
+      if temporary is not None:
+        os.replace(temporary, path)
+    except BaseException:
+      os.close(self.fd)
+      if temporary is not None:
+        os.unlink(temporary)
+      raise
     self.request: FrameRequest | None = None
     self.last_key = (0, 0)
     self._write_header(0)
@@ -174,7 +200,7 @@ class FrameConsumer:
     explicit = r.content_left is not None and r.content_top is not None
     flags = r.flags | FLAG_CONTENT_ORIGIN if explicit else r.flags & ~FLAG_CONTENT_ORIGIN
     origin = r.left | (r.top << 16) if explicit else 0
-    _HEADER.pack_into(self.mm, 0, MAGIC, VERSION, seq & ~1, 0, 0, 0, 0, demand_until_ns,
+    _HEADER.pack_into(self.mm, 0, MAGIC, RING_VERSION if self.borrow_frames else VERSION, seq & ~1, 0, 0, 0, 0, demand_until_ns,
                       r.width, r.height, r.margin_w, r.margin_h, flags, 0, r.interval_us, origin)
     _SENT.pack_into(self.mm, _SENT_OFFSET, 0)
 
@@ -201,6 +227,19 @@ class FrameConsumer:
 
   def latest(self) -> Frame | None:
     """Return a frame newer than the last one returned, or None."""
+    if self.borrow_frames:
+      try:
+        fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      except BlockingIOError:
+        return None
+      try:
+        self.mm[_PIN_OFFSET] = sum(1 << i for i, ref in self._leases.items() if ref() is not None)
+        return self._latest()
+      finally:
+        fcntl.flock(self.fd, fcntl.LOCK_UN)
+    return self._latest()
+
+  def _latest(self) -> Frame | None:
     for _ in range(3):
       seq1 = _SEQ.unpack_from(self.mm, _SEQ_OFFSET)[0]
       if seq1 & 1:
@@ -214,7 +253,16 @@ class FrameConsumer:
       if request is None or (width, height) != (request.width, request.height) or pixel_format not in (FORMAT_RGBA, FORMAT_NV12):
         return None
       size = frame_bytes(width, height, pixel_format)
-      data = self.mm[HEADER_SIZE:HEADER_SIZE + size]
+      if self.borrow_frames:
+        slot = self.mm[_SLOT_OFFSET]
+        start = HEADER_SIZE + slot * SLOT_SIZE
+        # Derived memoryviews hold the ctypes exporter, even after Frame is gone.
+        owner = (ctypes.c_ubyte * size).from_buffer(self.mm, start)
+        data = memoryview(owner).cast("B")
+        self._leases[slot] = weakref.ref(owner)
+        self.mm[_PIN_OFFSET] |= 1 << slot
+      else:
+        data = self.mm[HEADER_SIZE:HEADER_SIZE + size]
       if _SEQ.unpack_from(self.mm, _SEQ_OFFSET)[0] != seq1:
         continue
       self.last_key = (frame_id, captured_ns)
@@ -222,14 +270,24 @@ class FrameConsumer:
     return None
 
   def close(self) -> None:
+    if self.fd < 0:
+      return
     try:
       self.release_demand()
-      self.mm.close()
+      try:
+        self.mm.close()
+      except BufferError:
+        # Outstanding frame views own the mapping until their last user exits.
+        pass
     finally:
       try:
-        os.unlink(self.path)
+        if os.stat(self.path).st_ino == os.fstat(self.fd).st_ino:
+          os.unlink(self.path)
       except FileNotFoundError:
         pass
+      finally:
+        fd, self.fd = self.fd, -1
+        os.close(fd)
 
 
 class FrameProducer:
@@ -240,6 +298,7 @@ class FrameProducer:
   def __init__(self, path: str = DEFAULT_PATH):
     self.path = path
     self.mm: mmap.mmap | None = None
+    self._ring_fd = None
     self._inode = 0
     self._next_open_check = 0.0
     self._next_capture_ns = 0
@@ -263,7 +322,9 @@ class FrameProducer:
     try:
       fd = os.open(self.path, os.O_RDWR)
       try:
-        self.mm = mmap.mmap(fd, FILE_SIZE)
+        self.mm = mmap.mmap(fd, 0)
+        if len(self.mm) == RING_SIZE:
+          self._ring_fd = os.dup(fd)
       finally:
         os.close(fd)
       self._inode = st.st_ino
@@ -273,6 +334,9 @@ class FrameProducer:
     return True
 
   def _close(self) -> None:
+    if self._ring_fd is not None:
+      os.close(self._ring_fd)
+      self._ring_fd = None
     if self.mm is not None:
       try:
         self.mm.close()
@@ -291,7 +355,7 @@ class FrameProducer:
     mm = self.mm
     assert mm is not None
     fields = _HEADER.unpack_from(mm, 0)
-    if fields[0] != MAGIC or fields[1] != VERSION or (require_demand and fields[7] <= int(now * 1e9)):
+    if fields[0] != MAGIC or fields[1] != (RING_VERSION if self._ring_fd is not None else VERSION) or (require_demand and fields[7] <= int(now * 1e9)):
       return None
     explicit = bool(fields[12] & FLAG_CONTENT_ORIGIN)
     request = FrameRequest(fields[8], fields[9], fields[10], fields[11], fields[14], fields[12] & ~FLAG_CONTENT_ORIGIN,
@@ -326,7 +390,7 @@ class FrameProducer:
     return max(0, self._next_capture_ns - request.interval_us * 250 - now_ns) / 1e9
 
   def publish(self, request: FrameRequest, pixels, captured_ns: int, pixel_format: int = FORMAT_RGBA,
-              advance: bool = True) -> None:
+              advance: bool = True) -> bool:
     """Copy one tightly packed top-down frame (RGBA or NV12) of the requested size.
 
     ``advance=False`` when the caller already called ``advance`` at capture
@@ -335,17 +399,37 @@ class FrameProducer:
     mm = self.mm
     size = frame_bytes(request.width, request.height, pixel_format)
     if mm is None or len(pixels) < size:
-      return
+      return False
+    if self._ring_fd is None:
+      self._publish_slot(mm, request, pixels, size, captured_ns, pixel_format, 0)
+    else:
+      try:
+        fcntl.flock(self._ring_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+      except BlockingIOError:
+        return False
+      try:
+        pinned = mm[_PIN_OFFSET]
+        slot = next((i for i in range(3) if not pinned & (1 << i)), None)
+        if slot is None:
+          return False
+        self._publish_slot(mm, request, pixels, size, captured_ns, pixel_format, slot)
+        mm[_SLOT_OFFSET] = slot
+      finally:
+        fcntl.flock(self._ring_fd, fcntl.LOCK_UN)
+    if advance:
+      self.advance(request, captured_ns)
+    return True
+
+  def _publish_slot(self, mm, request, pixels, size, captured_ns, pixel_format, slot):
     seq = _SEQ.unpack_from(mm, _SEQ_OFFSET)[0]
     _SEQ.pack_into(mm, _SEQ_OFFSET, seq | 1)
-    mm[HEADER_SIZE:HEADER_SIZE + size] = memoryview(pixels)[:size]
+    start = HEADER_SIZE + slot * SLOT_SIZE
+    mm[start:start + size] = memoryview(pixels)[:size]
     self.frame_id += 1
     struct.pack_into("<IIQQ", mm, 16, request.width, request.height, captured_ns, self.frame_id)
     struct.pack_into("<I", mm, _FORMAT_OFFSET, pixel_format)
     _SEQ.pack_into(mm, _SEQ_OFFSET, (seq | 1) + 1)
     self.captures += 1
-    if advance:
-      self.advance(request, captured_ns)
 
   def advance(self, request: FrameRequest, captured_ns: int) -> None:
     """Move the capture schedule on by one frame captured at ``captured_ns``."""

@@ -8,7 +8,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from openpilot.system import networkd
+SOCKET = Path("/run/networkd/socket")  # networkd is in AGNOS
 
 HEARD_MAX_AGE_S = 180.0
 
@@ -42,7 +42,7 @@ def radio(interface: str) -> dict[str, int]:
 
 
 class NetworkdClient:
-  def __init__(self, path: Path = networkd.SOCKET, timeout: float = 5.0):
+  def __init__(self, path: Path = SOCKET, timeout: float = 5.0):
     self.path, self.timeout = path, timeout
     self._sock: socket.socket | None = None
     self._sent = 0

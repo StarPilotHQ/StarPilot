@@ -158,7 +158,10 @@ class HardwareH264Encoder:
     if not self.handle:
       raise RuntimeError("Encoder has been closed")
     started = time.monotonic()
-    source = ctypes.c_char_p(bytes(pixels)) if not isinstance(pixels, bytes) else ctypes.c_char_p(pixels)
+    if isinstance(pixels, memoryview) and pixels.c_contiguous and not pixels.readonly:
+      source = ctypes.byref(ctypes.c_ubyte.from_buffer(pixels))
+    else:
+      source = ctypes.c_char_p(pixels if isinstance(pixels, bytes) else bytes(pixels))
     force = keyframe or self.frame_index == 0
     size = function(self.handle, source, len(pixels), int(force), self.output, len(self.output), self.error, len(self.error))
     if size < 0:

@@ -548,8 +548,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
           return bool(snapshot['available'] and snapshot['powered'] and snapshot['errorCode'] is None)
         def install_ready():
           runtime = Path(__file__).resolve().parents[1] / 'system/starport'
-          return ((runtime / 'hw/libstarport_encoder.so').is_file() and (runtime / 'current_car_ui.py').is_file() and
-                  Path('/dev/dri/renderD128').exists())
+          return (runtime / 'hw/libstarport_encoder.so').is_file() and (runtime / 'current_car_ui.py').is_file()
         def service_ready():
           try:
             return bool(starport_client_owner().call('status')['status'])

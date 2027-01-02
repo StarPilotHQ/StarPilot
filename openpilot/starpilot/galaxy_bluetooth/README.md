@@ -103,6 +103,9 @@ the default BlueZ agent. Retry after the minute ends.
 cat /data/galaxy-ble/setup-status.json
 journalctl -u galaxy-ble-fork.service -n 100 --no-pager
 journalctl -u galaxy-lan-discovery.service -n 100 --no-pager
+# AGNOS 21 has no journal
+python3 openpilot/starpilot/system/syslog.py -u galaxy-ble-fork -n 100
+python3 openpilot/starpilot/system/syslog.py -u galaxy-lan-discovery -n 100
 ```
 
 To check that an iPhone has an LE bond for notifications, look for `[LongTermKey]` or

@@ -10,7 +10,7 @@ from openpilot.starpilot.ui.render_target import software_renderer
 from openpilot.starpilot.ui.shell import ShellMode
 from openpilot.starpilot.ui.onroad_customization import PALETTE, UNIDEN_SCALE_RANGE, UNIDEN_WIDGET, offset, widget_palette
 from openpilot.starpilot.uniden.feed import DetectorFeed
-from openpilot.system.ui.lib import multilang
+from openpilot.system.ui.lib.multilang import multilang
 from openpilot.starpilot.uniden.protocol import BORDER_SWATCHES, DEFAULT_CONFIG, alert_key
 
 SIZE = (460, 150)

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from enum import IntEnum
 from typing import Any
 
-from openpilot.system import networkd
+from openpilot.starpilot.system.networkd_client import SOCKET
 
 try:
   from openpilot.common.params import Params
@@ -202,11 +202,11 @@ class WifiManager:
   # *** networkd's state ***
 
   def _connect(self):
-    if not networkd.SOCKET.exists():  # like on a PC
+    if not SOCKET.exists():  # like on a PC
       return
     sock = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET | socket.SOCK_NONBLOCK)
     try:
-      sock.connect(str(networkd.SOCKET))
+      sock.connect(str(SOCKET))
     except OSError:  # it isn't up yet
       sock.close()
       return

@@ -6,7 +6,7 @@ from openpilot.starpilot.ui.network_signal import Signal, SignalFeed
 from openpilot.starpilot.ui.onroad_customization import SIGNAL_GRIDS, SIGNAL_SCALE, SIGNAL_WIDGET, SIGNAL_WIFI_NAME_GRID, signal_scale
 from openpilot.starpilot.ui.presentation import FontRole
 from openpilot.starpilot.ui.render_target import software_renderer
-from openpilot.system.ui.lib import multilang
+from openpilot.system.ui.lib.multilang import multilang
 
 ACCENT = rl.Color(164, 128, 242, 255)
 BT_BLUE = rl.Color(110, 175, 255, 255)

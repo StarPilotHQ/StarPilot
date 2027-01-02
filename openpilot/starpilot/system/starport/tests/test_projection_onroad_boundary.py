@@ -3,6 +3,8 @@
 from typing import Any, cast
 
 import ast
+import os
+import threading
 from dataclasses import dataclass
 import importlib.util
 from pathlib import Path
@@ -792,7 +794,7 @@ class TestProjectionOnroad(unittest.TestCase):
   def test_projection_params_exposes_reads_without_write_methods(self):
     tree = ast.parse(UI_STATE.read_text())
     cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == 'ProjectionParams')
-    namespace: dict = {'Params': object}
+    namespace: dict = {'Params': object, 'os': os, 'threading': threading}
     exec(compile(ast.Module(body=[cls], type_ignores=[]), str(UI_STATE), 'exec'), namespace)
     source = SimpleNamespace(get=lambda key: b'value', get_bool=lambda key: True,
                              get_int=lambda key: 2, get_float=lambda key: 0.5,

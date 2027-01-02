@@ -1,4 +1,4 @@
-"""Select the accelerated backend before importing the shared Raylib API."""
+"""Select the comma screen's display layers before importing the shared Raylib API."""
 
 from importlib.util import module_from_spec, spec_from_file_location
 import os
@@ -6,24 +6,36 @@ from pathlib import Path
 import sys
 
 
-_GPU_PATH = Path(__file__).with_name("accelerated")
+_SCREEN_PATH = Path(__file__).with_name("screen")
 _BACKEND = "raylib_nb._raylib_comma"
-_ADAPTER = "openpilot.starpilot.ui.native._raylib_extra"
-FORCE_ENV = "STARPILOT_ACCELERATED_RAYLIB"  # StarPort's car view renders on the GPU whatever the panel
+
+# What the display engine does for the comma 3 and 3X screen: "smaller" draws at SCREEN_SCALE and has it enlarged, "camera"
+# puts the road camera on a plane under the UI. Both are on; SCREEN_ENV picks them by name.
+SCREEN_ENV = "STARPILOT_SCREEN_LAYERS"
+SCREEN_LAYERS = ("smaller", "camera")
+SCREEN_DEVICES = ("tici", "tizi")
+SCREEN_SCALE = 2 / 3  # 1440x720 on the 2160x1080 panel
+
+_wanted: frozenset[str] = frozenset()
+_active: frozenset[str] = frozenset()
 
 
-def high_resolution_panel(drm: Path) -> bool:
-  for connector in drm.glob("card*-DSI-*"):
-    try:
-      if (connector / "status").read_text().strip() != "connected":
-        continue
-      mode = (connector / "modes").read_text().splitlines()[0]
-      width, height = map(int, mode.split("x"))
-      if min(width, height) >= 1080:
-        return True
-    except (OSError, ValueError, IndexError):
-      continue
-  return False
+def asked_screen_layers(device_type: str) -> frozenset[str]:
+  if device_type not in SCREEN_DEVICES:
+    return frozenset()
+  names = os.getenv(SCREEN_ENV)
+  return frozenset(SCREEN_LAYERS if names is None else names.replace(",", " ").split()).intersection(SCREEN_LAYERS)
+
+
+def use_screen_layers(device_type: str) -> None:
+  """The comma's own UI calls this before Raylib is imported. Other processes keep AGNOS's Raylib."""
+  global _wanted
+  _wanted = asked_screen_layers(device_type)
+
+
+def active_screen_layers() -> frozenset[str]:
+  """The layers asked for, once the backend that has them is loaded."""
+  return _active
 
 
 def _load_extension(name: str, path: Path):
@@ -36,21 +48,15 @@ def _load_extension(name: str, path: Path):
 
 
 def select_accelerated_backend() -> None:
-  forced = os.getenv(FORCE_ENV) == "1"
-  if ("raylib_nb" in sys.modules or _BACKEND in sys.modules or _ADAPTER in sys.modules
+  global _active
+  if (not _wanted or "raylib_nb" in sys.modules or _BACKEND in sys.modules
       or os.getenv("RAYLIB_BACKEND", "").strip().lower() not in ("", "comma")
-      or not Path("/AGNOS").is_file()
-      or not (forced or high_resolution_panel(Path("/sys/class/drm")))):
+      or not Path("/AGNOS").is_file()):
     return
   try:
-    adapter = _load_extension(_ADAPTER, _GPU_PATH / "_raylib_extra.so")
-    backend = _load_extension(_BACKEND, _GPU_PATH / "_raylib_comma.abi3.so")
+    backend = _load_extension(_BACKEND, _SCREEN_PATH / "_raylib_comma.abi3.so")
   except (ImportError, OSError) as exc:
     print(f"Raylib acceleration unavailable: {exc}", file=sys.stderr, flush=True)
     return
-  sys.modules[_ADAPTER] = adapter
+  _active = _wanted
   sys.modules[_BACKEND] = backend
-  if not forced:
-    # AGNOS's Raylib writes the panel's color calibration into the display hardware, where it persists.
-    # This GPU backend would apply it a second time in its shader, which tints the screen yellow.
-    os.environ["DISABLE_COLOR_CORRECTION"] = "1"

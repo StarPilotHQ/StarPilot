@@ -22,11 +22,13 @@ import time
 from openpilot.starpilot.bluetooth.pan import pan_interface_unhealthy
 from openpilot.starpilot.galaxy.companion import STATUS_PATH, fresh, validate_lease
 from openpilot.starpilot.galaxy.hotspot import atomic_json
+from openpilot.starpilot.system import services
 
 INTERFACE = 'spuplink0'
 RUNTIME = STATUS_PATH.parent
 TABLE = '18082'
 BINARY = Path(__file__).parent / 'bin/hev-socks5-tunnel_linux_arm64'
+NETWORKD_DNS = Path('/run/networkd/uplink.dns')  # AGNOS 21's networkd uses these servers while the tunnel exists
 PROBE_INTERVAL = 15  # Re-probe other interfaces only this often unless the routes change.
 
 
@@ -42,6 +44,19 @@ def tunnel_config(lease):
 
 def command(args, check=True):
   return subprocess.run(args, check=check, capture_output=True, text=True, timeout=3)
+
+
+def set_dns():
+  if services.runit():
+    temporary = NETWORKD_DNS.with_suffix('.new')
+    temporary.write_text('198.18.0.2\n')
+    temporary.chmod(0o644)
+    temporary.replace(NETWORKD_DNS)
+    return
+  command(['resolvectl', 'dns', INTERFACE, '198.18.0.2'])
+  command(['resolvectl', 'domain', INTERFACE, '~.'])
+  command(['resolvectl', 'default-route', INTERFACE, 'yes'])
+  command(['resolvectl', 'flush-caches'])
 
 
 def other_internet(routes, probe=None, pan_status_path=None):
@@ -90,7 +105,10 @@ class Backend:
     if self.owned:
       cleanup(['ip', 'rule', 'del', 'priority', '18001', 'table', TABLE])
       cleanup(['ip', 'rule', 'del', 'priority', '18000', 'lookup', 'main', 'suppress_prefixlength', '0'])
-      cleanup(['resolvectl', 'revert', INTERFACE])
+      if services.runit():
+        NETWORKD_DNS.unlink(missing_ok=True)
+      else:
+        cleanup(['resolvectl', 'revert', INTERFACE])
       cleanup(['ip', 'route', 'flush', 'table', TABLE])
       if self.child is not None:
         self.child.terminate()
@@ -100,7 +118,8 @@ class Backend:
           self.child.kill()
           self.child.wait(timeout=3)
       cleanup(['ip', 'link', 'delete', INTERFACE])
-      cleanup(['resolvectl', 'flush-caches'])
+      if not services.runit():
+        cleanup(['resolvectl', 'flush-caches'])
       try:
         remaining = json.loads(command(['ip', '-j', 'rule']).stdout)
         failed |= any(rule.get('priority') in (18000, 18001) for rule in remaining)
@@ -144,10 +163,7 @@ class Backend:
     self.status(True)
     command(['ip', 'rule', 'add', 'priority', '18000', 'lookup', 'main', 'suppress_prefixlength', '0'])
     command(['ip', 'rule', 'add', 'priority', '18001', 'table', TABLE])
-    command(['resolvectl', 'dns', INTERFACE, '198.18.0.2'])
-    command(['resolvectl', 'domain', INTERFACE, '~.'])
-    command(['resolvectl', 'default-route', INTERFACE, 'yes'])
-    command(['resolvectl', 'flush-caches'])
+    set_dns()
 
 
 def main():

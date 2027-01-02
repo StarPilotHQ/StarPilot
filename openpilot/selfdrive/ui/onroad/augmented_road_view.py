@@ -11,6 +11,7 @@ from openpilot.selfdrive.ui.onroad.driver_state import DriverStateRenderer
 from openpilot.selfdrive.ui.onroad.hud_renderer import HudRenderer
 from openpilot.selfdrive.ui.onroad.model_renderer import ModelRenderer
 from openpilot.starpilot.ui.path_markers import PathMarkerInput
+from openpilot.selfdrive.ui.onroad import cameraview
 from openpilot.selfdrive.ui.onroad.cameraview import CameraView
 from openpilot.system.ui.lib.application import gui_app
 from openpilot.common.transformations.camera import DEVICE_CAMERAS, DeviceCameraConfig, view_frame_from_device_frame
@@ -215,8 +216,8 @@ class AugmentedRoadView(CameraView):
     w, h = self._content_rect.width, self._content_rect.height
     cx, cy = intrinsic[0, 2], intrinsic[1, 2]
 
-    # Ensure zoom views the whole area
-    zoom = max(zoom, w / (2 * cx), h / (2 * cy))
+    # Ensure zoom views the whole area; the software car view never shrinks the frame (cameraview.MIN_ZOOM)
+    zoom = max(zoom, w / (2 * cx), h / (2 * cy), cameraview.MIN_ZOOM)
 
     # Calculate max allowed offsets with margins
     margin = 5

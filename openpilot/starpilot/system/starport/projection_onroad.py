@@ -163,6 +163,8 @@ def native_dependencies():
 class ProjectionOnroad:
   """Separate renderer with projected actions; native UIState stays read-only."""
 
+  render_load = None  # render_profile.RenderLoad, set by the car view
+
   def __init__(self, *, dependencies=None, viewport=None, customization=None, certificate_days=None, native_focus=None,
                layout_watcher=None, reconnect_notice="", streaming: Callable[[], bool] | None = None):
     viewport = FALLBACK_VIEWPORT if viewport is None else viewport
@@ -303,6 +305,9 @@ class ProjectionOnroad:
     # The camera can switch narrow/wide while rendering. Pace the stream actually
     # drawn, not the previous selection (whose next frame may arrive later).
     self.camera_stream = self.camera.stream_type
+    layers = getattr(self.onroad, 'projection_layers', None)
+    if layers is not None:
+      layers.camera_drawn()
 
   def _driver_monitor_layer(self, rect, state):
     ui = self.native.ui_state
@@ -394,6 +399,9 @@ class ProjectionOnroad:
     if self.map is None or self.map_feed is None or placed is None or not self.native.ui_state.started:
       return
     self._map_lease.touch()
+    layers = getattr(self.onroad, 'projection_layers', None)
+    if layers is not None and layers.map_retained():
+      return
     document = self.favorites.document if self.favorites is not None else None
     requested = bool(document['destination']) if document is not None else None
     from openpilot.starpilot.system.starport.projection_favorites import destination_label
@@ -458,6 +466,9 @@ class ProjectionOnroad:
     result = self.pip.render(rect, saved.mask, signals, enabled=True, on_blinker=on_blinker,
                              on_bsm=on_bsm, invert=saved.invert, placements=placements,
                              **({"submit": submit} if submit is not None else {}))
+    layers = getattr(self.onroad, 'projection_layers', None)
+    if layers is not None and submit is not None and result == 'rendered':
+      layers.plan_pips(placements, self.pip._active_sides)
     self._set_pip_showing(result == 'rendered')
 
   def _set_pip_showing(self, showing):
@@ -569,22 +580,32 @@ class ProjectionOnroad:
       # The car screen has its own widget toggles; without this, location follows the comma's layout.
       weather_enabled = (None if self.customization is None else
                          bool(self.customization.get('widgets', {}).get('weather', {}).get('enabled', False)))
+      load = self.render_load
+      began = time.thread_time() if load is not None else 0.
       state = self.adapter.build(self.native.shell_mode.ONROAD, now_ns=now_ns, stopped_timer_enabled=timer_enabled,
-                                 weather_enabled=weather_enabled).onroad
+                                 weather_enabled=weather_enabled, onroad_view_only=True).onroad
+      if load is not None:
+        load.add("snapshot", began)
       if self.customization is not None:
         from openpilot.starpilot.system.starport.projection_layout import projection_customization
         if state.customization is not self._base_customization:
-          self._projection_customization = projection_customization(self.customization, state.customization)
+          # The snapshot is a new but usually equal document; rebuild only when it differs.
+          if self._projection_customization is None or state.customization != self._base_customization:
+            self._projection_customization = projection_customization(self.customization, state.customization)
           self._base_customization = state.customization
         if state.appearance is not self._base_appearance:
           # The car screen's display options live in the AA layout, not the comma's settings.
           self._projection_appearance = self._own_appearance(state.appearance)
           self._base_appearance = state.appearance
-        state = replace(state, customization=self._projection_customization, appearance=self._projection_appearance,
-                        reverse_driver_camera=False)
+        changes = {'customization': self._projection_customization, 'appearance': self._projection_appearance,
+                   'reverse_driver_camera': False}
+      else:
+        changes = {}
       # Touch hit-tests read viewport_width; the view draws at the car canvas width (1920 for a 1280x720 head unit).
       if state.viewport_width != self.width:
-        state = replace(state, viewport_width=self.width)
+        changes['viewport_width'] = self.width
+      if changes:
+        state = replace(state, **changes)
       real_alert = state.alert
       state = self._with_certificate_notice(self._with_reconnect_notice(state, now_ns), now_ns)
       state = self._with_bookmark_notice(state, now_ns)

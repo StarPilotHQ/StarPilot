@@ -1,10 +1,13 @@
+from pathlib import Path
 import subprocess
+import tempfile
 import unittest
 from unittest import mock
 
 from openpilot.common.parameterized import parameterized
 
-from openpilot.common.hardware.comma.modem import Modem
+from openpilot.common.hardware.comma import modem as modem_module
+from openpilot.common.hardware.comma.modem import Modem, PPPSession
 
 
 class TestModem(unittest.TestCase):
@@ -39,6 +42,28 @@ class TestModem(unittest.TestCase):
           mock.call.systemctl(['sudo', 'systemctl', 'start', owner], capture_output=True),
         ])
       assert calls.mock_calls == expected
+
+  def test_runit_handoff_and_dns(self):
+    with tempfile.TemporaryDirectory() as root, mock.patch.object(modem_module.services, 'SERVICES', Path(root)), \
+         mock.patch.object(modem_module, 'DNS_PATH', f'{root}/modem.dns'), mock.patch('subprocess.run') as run:
+      run.return_value.returncode = 1
+      (Path(root) / 'modem').mkdir()
+      modem = Modem()
+      modem.running = False
+      with mock.patch('os.remove'), mock.patch.object(modem, '_publish_state'), mock.patch.object(modem, '_ppp') as ppp:
+        run.side_effect = lambda *args, **kwargs: ppp.kill.assert_not_called()
+        modem.run()
+        run.side_effect = None
+        modem.stop()
+      assert [call.args[0] for call in run.call_args_list] == [['sudo', 'sv', '-w', '14', 'stop', 'modem'], ['sudo', 'sv', '-w', '14', 'start', 'modem']]
+
+      session = PPPSession()
+      assert session.maybe_install_dns(['10.0.0.1', '10.0.0.2'])
+      assert (Path(root) / 'modem.dns').read_text().split() == ['10.0.0.1', '10.0.0.2']
+      session.cleanup_routes()
+      assert not (Path(root) / 'modem.dns').exists()
+      session.cleanup_routes()
+      assert not any('resolvectl' in call.args[0] for call in run.call_args_list)
 
   def test_failed_handoff_does_not_touch_modem(self):
     modem = Modem()

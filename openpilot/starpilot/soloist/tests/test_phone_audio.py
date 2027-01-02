@@ -1,5 +1,7 @@
 from dataclasses import replace
+import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -476,3 +478,28 @@ def test_pairing_window_failure_is_reported_without_holding_the_profile(music, m
   monkeypatch.setattr(phone_audio, 'profile', fail)
   result = sup.handle({'command': 'prepare_phone_pairing'})
   assert result['ok'] is False and 'Unsupported' in result['error'] and not sup.phone_profile
+
+
+def test_profile_on_runit_replaces_only_the_service_command(tmp_path, monkeypatch):
+  path = tmp_path / 'bluealsa.service.d' / '90-starpilot-phone.conf'
+  image = tmp_path / 'services.sh'
+  image.write_text('run_service background root bluealsa /usr/bin/bluealsa -p a2dp-source\n')
+  monkeypatch.setattr(phone_profile, 'IMAGE_SERVICES', image)
+  monkeypatch.setattr(phone_profile.services, 'SERVICES', tmp_path)
+  monkeypatch.setattr(phone_profile.services, 'OVERRIDES', tmp_path / 'overrides')
+  override = tmp_path / 'overrides' / 'bluealsa'
+  calls, status = [], ['run: bluealsa: (pid 4) 9s\n']
+  def run(args, **kwargs):
+    calls.append(args)
+    return SimpleNamespace(stdout=status[0], returncode=0)
+  def service(*args):
+    return phone_profile.runit(*args, path=path, run=run)
+  phone_profile.configure('acquire', path, service)
+  assert os.access(override, os.X_OK) and 'nice -n -5 /usr/bin/python3' in override.read_text()
+  assert calls == [['sv', '-w', '14', 'restart', 'bluealsa']]
+  status[0] = 'down: bluealsa: 9s\n'
+  phone_profile.configure('release', path, service)
+  assert not override.exists() and not path.exists() and 'restart' not in calls[-1]
+  image.write_text('run_service background root bluealsa /custom/bluealsa -p hfp-ag\n')
+  with pytest.raises(RuntimeError, match='Unsupported'):
+    phone_profile.configure('acquire', path, service)

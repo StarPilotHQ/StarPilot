@@ -20,6 +20,8 @@ import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 
+from openpilot.starpilot.system import services
+
 DEADLINE_SECONDS = 8.0
 OUTPUT_LIMIT = 2 << 20       # the tail of each command's output kept in the bundle
 JOURNAL_LINES = 20000
@@ -61,7 +63,7 @@ def _basedir() -> str:
 
 def commands(since: float) -> dict[str, list[str]]:
   since_arg = f"@{int(since)}"
-  journal = ["journalctl", "--no-pager", "-q", "-o", "short-iso-precise", "--since", since_arg, "-n", str(JOURNAL_LINES)]
+  journal = [*services.journal(), "--no-pager", "-q", "-o", "short-iso-precise", "--since", since_arg, "-n", str(JOURNAL_LINES)]
   basedir = _basedir()
   return {
     "journal_network.log": [*journal, "-t", "networkd", "-t", "wpa_supplicant"],

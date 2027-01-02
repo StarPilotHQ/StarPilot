@@ -4,50 +4,55 @@ from unittest.mock import patch
 
 import pytest
 
-from openpilot.starpilot.ui.native.renderer import high_resolution_panel, select_accelerated_backend
+from openpilot.starpilot.ui.native import renderer
 
 
-@pytest.mark.parametrize(("status", "modes", "expected"), [
-  ("connected", "1080x2160\n", True),
-  ("connected", "2160x1080\n", True),
-  ("connected", "240x536\n", False),
-  ("disconnected", "1080x2160\n", False),
-  ("connected", "bad-mode\n", False),
-  ("connected", "", False),
-])
-def test_preferred_internal_display_mode(tmp_path, status, modes, expected):
-  connector = tmp_path / "card0-DSI-1"
-  connector.mkdir()
-  (connector / "status").write_text(status)
-  (connector / "modes").write_text(modes)
-  assert high_resolution_panel(tmp_path) == expected
+def select(env: dict[str, str], device: str | None = None):
+  with patch.object(renderer.Path, "is_file", return_value=True), \
+       patch.object(renderer, "_load_extension") as load, \
+       patch.dict(os.environ), patch.dict(sys.modules), \
+       patch.object(renderer, "_wanted", renderer._wanted), patch.object(renderer, "_active", frozenset()):
+    for name in ("raylib_nb", renderer._BACKEND):
+      sys.modules.pop(name, None)
+    for name in ("RAYLIB_BACKEND", renderer.SCREEN_ENV):
+      os.environ.pop(name, None)
+    os.environ.update(env)
+    if device is not None:
+      renderer.use_screen_layers(device)
+    renderer.select_accelerated_backend()
+    load.active = renderer.active_screen_layers()
+  return load
 
 
-def test_external_monitor_does_not_select_the_comma_gpu(tmp_path):
-  connector = tmp_path / "card0-HDMI-A-1"
-  connector.mkdir()
-  (connector / "status").write_text("connected")
-  (connector / "modes").write_text("3840x2160")
-  assert not high_resolution_panel(tmp_path)
+def test_an_explicit_headless_backend_is_kept():
+  select({"RAYLIB_BACKEND": "headless"}, "tizi").assert_not_called()
 
 
-def test_explicit_headless_backend_never_attempts_gpu_import():
-  with patch.dict(os.environ, {"RAYLIB_BACKEND": "headless"}), \
-       patch("openpilot.starpilot.ui.native.renderer._load_extension") as load:
-    select_accelerated_backend()
-    load.assert_not_called()
+@pytest.mark.parametrize("device", ["tici", "tizi"])
+def test_the_comma_3_and_3x_use_both_layers(device):
+  load = select({}, device)
+  [(_name, path)] = [call.args for call in load.call_args_list]
+  assert path.parent.name == "screen" and load.active == {"smaller", "camera"}
 
 
-def test_car_view_forces_the_gpu_on_any_panel():
-  with patch.dict(os.environ, {"STARPILOT_ACCELERATED_RAYLIB": "1"}), \
-       patch("openpilot.starpilot.ui.native.renderer.Path.is_file", return_value=True), \
-       patch("openpilot.starpilot.ui.native.renderer.high_resolution_panel", return_value=False), \
-       patch("openpilot.starpilot.ui.native.renderer._load_extension") as load, \
-       patch.dict(os.environ), patch.dict(sys.modules):
-    for name in ("raylib_nb", "raylib_nb._raylib_comma", "openpilot.starpilot.ui.native._raylib_extra"):
+def test_the_environment_picks_the_layers():
+  assert select({renderer.SCREEN_ENV: "camera"}, "tizi").active == {"camera"}
+  select({renderer.SCREEN_ENV: ""}, "tizi").assert_not_called()
+  select({renderer.SCREEN_ENV: "something else"}, "tizi").assert_not_called()
+
+
+def test_only_the_comma_3_and_3x_ui_uses_layers():
+  assert renderer.asked_screen_layers("mici") == frozenset()  # StarPort asks too, before it holds back a plane
+  select({}, "mici").assert_not_called()
+  select({}).assert_not_called()  # another program, which never asked
+
+
+def test_a_backend_that_does_not_load_leaves_agnoss_raylib():
+  with patch.object(renderer.Path, "is_file", return_value=True), patch.dict(os.environ), patch.dict(sys.modules), \
+       patch.object(renderer, "_load_extension", side_effect=ImportError("no")), \
+       patch.object(renderer, "_wanted", frozenset({"camera"})), patch.object(renderer, "_active", frozenset()):
+    for name in ("raylib_nb", renderer._BACKEND):
       sys.modules.pop(name, None)
     os.environ.pop("RAYLIB_BACKEND", None)
-    os.environ.pop("DISABLE_COLOR_CORRECTION", None)
-    select_accelerated_backend()
-    assert load.call_count == 2
-    assert "DISABLE_COLOR_CORRECTION" not in os.environ
+    renderer.select_accelerated_backend()
+    assert renderer._BACKEND not in sys.modules and renderer.active_screen_layers() == frozenset()

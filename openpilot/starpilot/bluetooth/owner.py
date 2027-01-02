@@ -21,6 +21,7 @@ from jeepney.low_level import HeaderFields, MessageType
 from jeepney.wrappers import Properties
 
 from openpilot.starpilot.bluetooth.radio_preference import RadioPreference
+from openpilot.starpilot.system import services
 
 
 RADIO_HELPER = Path('/usr/comma/bluetooth-radio')
@@ -220,8 +221,8 @@ class BlueZ:
       raise BluetoothRejected(error_name)
     return reply.body
 
-  def _objects(self) -> dict:
-    return _unwrap(self._call('/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects')[0])
+  def _objects(self, timeout: float = 10.0) -> dict:
+    return _unwrap(self._call('/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects', timeout=timeout)[0])
 
   @staticmethod
   def _adapter(objects: dict) -> tuple[str, dict]:
@@ -925,8 +926,7 @@ class BluetoothOwner:
         assert enabled is not None
         self.power_change_active = True
         if enabled:
-          state = self.systemctl(['systemctl', 'show', '--property=ActiveState', '--value', RADIO_UNIT],
-                                 check=True, capture_output=True, text=True, timeout=5).stdout.strip()
+          state = services.state(RADIO_UNIT, self.systemctl)
           if state not in ('inactive', 'failed', 'active', 'activating', 'deactivating', 'reloading', 'maintenance'):
             raise BluetoothUnavailable('Bluetooth service state is unavailable')
           radio_start_owned = state in ('inactive', 'failed')
@@ -938,7 +938,7 @@ class BluetoothOwner:
         check_power_authority()
       if operation == 'power' and enabled:
         radio_start_attempted = True
-        self.systemctl(['sudo', '-n', 'systemctl', 'start', RADIO_UNIT], check=True, timeout=30)
+        self.systemctl(['sudo', '-n', *services.command('start', RADIO_UNIT, wait=28)], check=True, timeout=30)
         check_power_authority()
       if operation == 'power':
         assert enabled is not None
@@ -983,7 +983,7 @@ class BluetoothOwner:
           self._forget_starport_car(address)
           self._forget_pan_peer(address)
       if operation == 'power' and not enabled:
-        self.systemctl(['sudo', '-n', 'systemctl', 'stop', RADIO_UNIT], check=True, timeout=15)
+        self.systemctl(['sudo', '-n', *services.command('stop', RADIO_UNIT)], check=True, timeout=15)
         self.close()
       check_power_authority()
       result = self.snapshot(session=session)
@@ -1005,7 +1005,7 @@ class BluetoothOwner:
           try:
             if radio_start_owned and radio_start_attempted and radio_change.current(radio_change.value, radio_change.owned_identity):
               try:
-                self.systemctl(['sudo', '-n', 'systemctl', 'stop', RADIO_UNIT], check=True, timeout=15)
+                self.systemctl(['sudo', '-n', *services.command('stop', RADIO_UNIT)], check=True, timeout=15)
               except (subprocess.CalledProcessError, subprocess.TimeoutExpired, OSError) as exc:
                 raise BluetoothUnavailable('Bluetooth startup could not be stopped') from exc
           finally:

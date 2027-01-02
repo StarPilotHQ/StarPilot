@@ -496,14 +496,17 @@ class OnroadView:
     if state.alert.size != AlertSize.FULL:
       submit("rear_fog", lambda: render_rear_fog(state, profile))
     pending = manual_slc_confirmation(self.fonts.profile, state)
+    layers = getattr(self, 'projection_layers', None)
     for key in widget_order(state.customization, profile):
       if only_widget is not None and key != only_widget:
         continue
       if draw := callbacks.get(key):
         if late_rail is not None and key in RAIL_WIDGETS:
           late_rail.append(draw)
-        else:
+        elif layers is None:
           draw()
+        else:
+          layers.draw(key, state, draw, pending)
     if pending and (only_widget is None or only_widget == ('cruise_limits' if large else 'speed_limit')) and not driver_camera:
       self._slc_actions(state)
 

@@ -13,7 +13,7 @@ import tempfile
 import termios
 import time
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from ipaddress import IPv4Address, AddressValueError
 
 from enum import Enum
@@ -21,6 +21,7 @@ from enum import Enum
 from openpilot.common.esim.base import WEBBING_ICCID_PREFIX
 from openpilot.common.hardware.comma.hardware import get_device_type
 from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.system import services
 
 logging.basicConfig(
   level=logging.INFO,
@@ -31,6 +32,7 @@ logging.basicConfig(
 AT_PORT = "/dev/modem_at0"
 PPP_PORT = "/dev/modem_at1"
 STATE_PATH = "/dev/shm/modem"
+DNS_PATH = "/dev/shm/modem.dns"  # AGNOS 21's networkd uses these servers while there's no Wi-Fi or Ethernet
 AT_LOCK = "/dev/shm/modem.lock"  # shared with LPA
 AT_INIT = [
   "ATE0",       # disable command echo
@@ -203,9 +205,15 @@ class PPPSession:
     return True
 
   def maybe_install_dns(self, dns_servers: list[str]) -> bool:
-    """Register DNS servers with systemd-resolved; kill the session on failure to force a retry."""
+    """Register DNS servers with the OS; kill the session on failure to force a retry."""
     if not dns_servers:
       return False
+    if services.runit():
+      with open(DNS_PATH + ".new", "w") as f:
+        f.write("\n".join(dns_servers))
+      os.replace(DNS_PATH + ".new", DNS_PATH)
+      logging.info(f"networkd: ppp0 DNS = {dns_servers}")
+      return True
     for cmd in (["sudo", "resolvectl", "dns", "ppp0", *dns_servers],
                 ["sudo", "resolvectl", "default-route", "ppp0", "yes"]):
       r = subprocess.run(cmd, capture_output=True, text=True)
@@ -223,7 +231,11 @@ class PPPSession:
     # rules don't have a flush; delete until none remain
     while subprocess.run(["sudo", "ip", "rule", "del", "table", "1000"], capture_output=True).returncode == 0:
       pass
-    subprocess.run(["sudo", "resolvectl", "revert", "ppp0"], capture_output=True)
+    if services.runit():
+      with suppress(FileNotFoundError):
+        os.remove(DNS_PATH)
+    else:
+      subprocess.run(["sudo", "resolvectl", "revert", "ppp0"], capture_output=True)
 
 
 class Modem:
@@ -253,6 +265,8 @@ class Modem:
 
   @staticmethod
   def _system_modem_service() -> str | None:
+    if services.runit():
+      return "modem" if (services.SERVICES / "modem").is_dir() else None
     for service in ("modem", "ModemManager"):
       if os.path.isfile(f"/lib/systemd/system/{service}.service"):
         return service
@@ -652,7 +666,8 @@ class Modem:
   def run(self):
     logging.info("starting")
     if service := self._system_modem_service():
-      subprocess.run(["sudo", "systemctl", "mask", "--runtime", "--now", service], capture_output=True, check=True)
+      hold = services.command("stop", service) if services.runit() else ["systemctl", "mask", "--runtime", "--now", service]
+      subprocess.run(["sudo", *hold], capture_output=True, check=True)
     self._publish_state(state=State.INITIALIZING.value)
     self._ppp.kill()
 
@@ -688,8 +703,9 @@ class Modem:
     except FileNotFoundError:
       pass
     if service := self._system_modem_service():
-      subprocess.run(["sudo", "systemctl", "unmask", "--runtime", service], capture_output=True)
-      subprocess.run(["sudo", "systemctl", "start", service], capture_output=True)
+      if not services.runit():
+        subprocess.run(["sudo", "systemctl", "unmask", "--runtime", service], capture_output=True)
+      subprocess.run(["sudo", *services.command("start", service)], capture_output=True)
 
 
 def main():

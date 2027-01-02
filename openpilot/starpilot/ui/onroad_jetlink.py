@@ -14,7 +14,7 @@ from openpilot.starpilot.ui.models_state import model_display_text
 from openpilot.starpilot.ui.onroad_customization import JETLINK_SIZE, JETLINK_WIDGET
 from openpilot.starpilot.ui.presentation import FontRole
 from openpilot.starpilot.ui.render_target import software_renderer
-from openpilot.system.ui.lib import multilang
+from openpilot.system.ui.lib.multilang import multilang
 
 GREEN = rl.Color(70, 200, 110, 255)
 ORANGE = rl.Color(255, 150, 60, 255)

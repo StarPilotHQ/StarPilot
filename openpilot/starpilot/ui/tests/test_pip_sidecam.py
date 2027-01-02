@@ -13,6 +13,8 @@ import unittest
 import uuid
 import weakref
 
+import pytest
+
 from openpilot.starpilot.ui.pip_sidecam import Crop, Mask, PiPStream, Rect, Signals, bubble_rect, curved_crop, selected_sides
 from openpilot.starpilot.ui.pip_shaders import PIP_CURVED_FRAGMENT_SHADER, PIP_FRAGMENT_SHADER
 from openpilot.starpilot.ui.pip_render import PiPRenderer, _external_shader
@@ -928,6 +930,27 @@ def test_compact_camera_only_covers_road_with_a_complete_frame(monkeypatch):
     assert not pending
     assert prepare(Signals(True, False, False, False, False)) == "inactive"
     assert not pending
+
+
+@pytest.mark.parametrize("shape", ["bubble", "curved"])
+def test_car_screen_receives_each_camera_by_side(monkeypatch, shape):
+  stream = Mock(generation=1)
+  stream.poll.return_value = SimpleNamespace(width=128, height=96, stride=144, uv_offset=144*100, frame_id=1,
+                                             data=bytes([128])*144*148)
+  renderer = PiPRenderer(shape, stream, frame_availability=Mock())
+  renderer._white_balance_switch = Mock()
+  renderer._white_balance_switch.enabled.return_value = False
+  renderer.projection_sink = Mock(return_value=True)
+  mask = Mask.parse({"width": 128, "height": 96, "center_left": [32, 48], "center_right": [96, 48], "crop_size": 60})
+  cpu = Mock(software=True)
+  monkeypatch.setattr(pip_render.rl, "cpu", cpu, raising=False)
+  monkeypatch.setattr(renderer, "_draw_outline", Mock())
+  panel = pip_render.rl.Rectangle(0, 0, 536, 240)
+  for side in ("left", "right"):
+    signals = Signals(True, side == "left", side == "right", False, False)
+    assert renderer.render(panel, mask, signals, enabled=True, on_blinker=True, on_bsm=True, invert=True) == "rendered"
+    assert renderer.projection_sink.call_args.args[0] == f"pip_{side}"
+  cpu.blit.assert_not_called()
 
 
 def test_c4_camera_sampling_matches_scalar_and_rejects_invalid_taps():

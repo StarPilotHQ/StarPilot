@@ -164,6 +164,22 @@ class BootstrapTest(unittest.TestCase):
     self.assertFalse(any('daemon-reload' in call or 'link' in call for call in self.calls))
     self.assertFalse(any('show' in call and RADIO_UNIT in call for call in self.calls))
 
+  def test_runit_registers_and_controls_both_services(self):
+    from openpilot.starpilot.system import services
+    (self.data / 'bridge-ready.json').write_text('{"pid": 41}')
+    def run(args, **kwargs):
+      self.calls.append(args)
+      return SimpleNamespace(stdout='run: galaxy-ble-fork: (pid 41) 5s\n', returncode=0)
+    self.worker.run = run
+    with patch.object(services, 'SERVICES', self.root), \
+         patch('openpilot.starpilot.bluetooth.radio_preference.RadioPreference.enabled', return_value=True):
+      self.worker.step()
+    self.assertTrue(self.worker.ready)
+    self.assertFalse(any('systemctl' in call for call in self.calls))
+    register = next(i for i, call in enumerate(self.calls) if call[-1] == 'register')
+    start = next(i for i, call in enumerate(self.calls) if call[-2:] == ['start', 'galaxy-ble-fork'])
+    self.assertLess(register, start)
+
   def classic_gatt_calls(self):
     return [call for call in self.calls if call[-1] == 'apply' and call[-2].endswith('classic_gatt.sh')]
 

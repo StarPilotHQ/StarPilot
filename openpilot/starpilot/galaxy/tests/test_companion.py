@@ -156,3 +156,21 @@ def test_pan_handoff_and_android_byte_attribution(tmp_path, monkeypatch):
     from openpilot.starpilot.galaxy import companion_uplink_worker as worker
     m.setattr(worker, 'pan_interface_unhealthy', lambda iface, path=None: iface == 'bnep0')
     assert other_internet(routes, lambda _iface: True, pan_status_path=pan_status) is False
+
+
+def test_uplink_dns_on_runit_is_a_file_networkd_reads(tmp_path, monkeypatch):
+  from unittest.mock import Mock
+  from openpilot.starpilot.galaxy import companion_uplink_worker as worker
+  monkeypatch.setattr(worker.services, 'SERVICES', tmp_path)
+  monkeypatch.setattr(worker, 'NETWORKD_DNS', tmp_path / 'uplink.dns')
+  monkeypatch.setattr(worker, 'RUNTIME', tmp_path)
+  monkeypatch.setattr(worker, 'STATUS_PATH', tmp_path / 'status')
+  calls = []
+  monkeypatch.setattr(worker, 'command', lambda args, check=True: calls.append(args) or Mock(stdout='[]', returncode=1))
+  worker.set_dns()
+  assert (tmp_path / 'uplink.dns').read_text() == '198.18.0.2\n'
+  backend = worker.Backend()
+  backend.owned = True
+  backend.stop()
+  assert not (tmp_path / 'uplink.dns').exists()
+  assert not any('resolvectl' in args for args in calls)
