@@ -304,3 +304,36 @@ class TestCcncSix(unittest.TestCase):
               self.assertEqual(b[name], fault_value)
             for name in owned:
               self.assertEqual(b[name], 0 if active and fault_value == 1 else fault_value)
+
+
+def test_carnival_hev_braked_stop_shows_standby_for_one_second():
+  for car in CARNIVALS:
+    fp = gen_empty_fingerprint()
+    fp[0].update({0x130: 16, 0x1AA: 16, 0xFA: 8})
+    cp = CarInterface.get_params(car, fp, [], True, False, False)
+    cp.safetyConfigs[0].safetyParam |= 0x800
+    cp.alternativeExperience = 32
+    ci = CarInterface(cp)
+    cs = structs.CarState(canValid=True, brakePressed=True, standstill=True, gearShifter='drive')
+    cs.cruiseState.available = True
+    ci.CS.out = cs.as_reader()
+    ci.CS.ccnc_161 = {"SOUNDS_3": 5}
+    ci.CS.ccnc_162 = {}
+
+    def display(frame, active=False, ci=ci):
+      now = 1_000_000_000 + frame * 10_000_000
+      ci.CS.ccnc_161_ts_ns = ci.CS.ccnc_162_ts_ns = now
+      ci.CC.frame = frame
+      _, sends = ci.apply(structs.CarControl(latActive=active).as_reader(), now)
+      return next((data for addr, data, _ in sends if addr == 0x161), None)
+
+    display(0, True)
+    assert display(5, True)[28] & 15 == 2
+    for frame in (10, 100):
+      data = display(frame)
+      assert data[28] & 15 == int(car == CAR.KIA_CARNIVAL_HEV_4TH_GEN)
+      assert data[21] & 15 == 5
+    assert display(105)[28] & 15 == 0
+    display(110, True)
+    cs.steerFaultTemporary = True
+    assert display(115)[28] & 15 == 0

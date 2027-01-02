@@ -891,12 +891,18 @@ class CarController(CarControllerBase):
           kona_armed_at_stop = (kona_handoff and CS.kona_lateral_armed and CS.out.standstill and not CC.latActive and
                                 display_healthy and stock_source is not None and
                                 stock_source.steering_feedback_current(clock_boot_ns()))
+          # Keep the brief Carnival stop transition, using standby rather than active lane guidance.
+          carnival_paused = (self.CP.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and canfd_lfa_icon == 3 and
+                             not CC.enabled and CS.out.brakePressed and (CS.out.standstill or abs(CS.out.vEgo) <= 0.3) and
+                             CS.out.gearShifter == structs.CarState.GearShifter.drive and CS.out.cruiseState.available and
+                             CS.out.canValid and not (CS.out.canTimeout or CS.out.steerFaultTemporary or
+                                                      CS.out.steerFaultPermanent or CS.out.accFaulted))
           can_sends.extend(hyundaicanfd.create_ccnc(self.packer, self.CAN, self.CP.openpilotLongitudinalControl,
                                                     CC.enabled, hud_control, CC.leftBlinker, CC.rightBlinker,
                                                     CS.ccnc_161.copy(), CS.ccnc_162.copy(), CS.ccnc_1b5 if support_current else None,
                                                     CS.is_metric, CS.out, show_cruise, show_ccnc_lateral,
                                                     owned_lfa_status=stock_ccnc_owned if kona_handoff or self.ccnc_fault_ownership_required else None,
-                                                    owned_cruise_status=kona_handoff, lateral_paused=kona_armed_at_stop))
+                                                    owned_cruise_status=kona_handoff, lateral_paused=kona_armed_at_stop or carnival_paused))
           self.last_ccnc_161_ts_ns = CS.ccnc_161_ts_ns
           self.last_ccnc_162_ts_ns = CS.ccnc_162_ts_ns
       else:
