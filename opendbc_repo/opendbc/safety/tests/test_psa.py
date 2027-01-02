@@ -128,6 +128,13 @@ class TestPsaSafetyBase(common.CarSafetyTest, common.AngleSteeringSafetyTest):
       self._rx(msg)
       self.assertEqual(self.safety.get_angle_meas_max(), 100 if bus == self.ANGLE_BUS else 0)
 
+  def test_torque_factor(self):
+    self.safety.set_controls_allowed(False)
+    for torque_factor in range(101):
+      values = {"TORQUE_FACTOR": torque_factor}
+      self.assertEqual(torque_factor == 0, self._tx(self.packer.make_can_msg_safety("LANE_KEEP_ASSIST", self.MAIN_BUS, values)))
+
+
 class TestPsaStockSafety(TestPsaSafetyBase):
   pass
 

@@ -118,7 +118,7 @@ static bool psa_tx_hook(const CANPacket_t *msg) {
   // SET_ANGLE
   int desired_angle = to_signed((msg->data[6] << 6) | ((msg->data[7] & 0xFCU) >> 2), 14);
   // TORQUE_FACTOR
-  bool lka_active = ((msg->data[5] & 0xFEU) >> 1) == 100U;
+  bool lka_active = (msg->data[5] >> 1) != 0U;
 
   return !steer_angle_cmd_checks_vm(desired_angle, lka_active, PSA_STEERING_LIMITS, PSA_STEERING_PARAMS);
 }
