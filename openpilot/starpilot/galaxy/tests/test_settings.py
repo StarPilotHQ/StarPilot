@@ -703,7 +703,7 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     from openpilot.starpilot.sentry_mode.preferences import KEY, decode
     self.context.value = AuthorityContext(True, None, None)
     page = self.page("sentry")
-    self.assertEqual([row["value"] for row in page["rows"]], ["Off", "0.040", "1.0"])
+    self.assertEqual([row["value"] for row in page["rows"]], ["Off", "Off", "8", "1.0"])
     self.assertFalse(Path(self.params.get_param_path(KEY)).exists())
     intent = self.gateway.preview(page["view"], 0, 1, self.session, self.generation)
     self.assertIn("development opt-in", intent["question"])
@@ -713,6 +713,31 @@ class SettingsGatewayTest(SettingsGatewayFixture):
     self.assertTrue(require_value(decode(Path(self.params.get_param_path(KEY)).read_bytes())).enabled)
     with self.assertRaises(SettingsChanged):
       self.gateway.confirm(intent["intent"], self.session, self.generation)
+    page = self.page("sentry")
+    intent = self.gateway.preview(page["view"], 1, 1, self.session, self.generation)
+    self.assertIn("battery", intent["question"])
+    assert self.gateway.confirm(intent["intent"], self.session, self.generation)
+    assert require_value(decode(Path(self.params.get_param_path(KEY)).read_bytes())).live
+    page = self.page("sentry")
+    self.assertEqual([row["value"] for row in page["rows"][-3:]], ["Off", "Off", "On"])
+    intent = self.gateway.preview(page["view"], len(page["rows"]) - 3, 1, self.session, self.generation)
+    assert self.gateway.confirm(intent["intent"], self.session, self.generation)
+    assert require_value(decode(Path(self.params.get_param_path(KEY)).read_bytes())).approach
+
+  def test_enhanced_sentry_thresholds(self):
+    from openpilot.starpilot.sentry_mode.preferences import KEY, Preferences, decode, encode
+    self.context.value = AuthorityContext(False, None, None)
+    path = Path(self.params.get_param_path(KEY))
+    path.write_bytes(encode(Preferences(True, live=True)))
+    for field, value in (("person_score", 25), ("vehicle_score", 85), ("vehicle_growth", 75), ("growth", 40),
+                         ("obstruction_delay", 13), ("duration", 30), ("threshold", 35)):
+      page = self.page("sentry")
+      index = next(i for i, row in enumerate(page["rows"]) if row["id"] == "sentry:" + field)
+      display = 5 if field == "threshold" else value
+      intent = self.gateway.preview(page["view"], index, 0, self.session, self.generation, value=display)
+      self.assertIn("arming delay", intent["question"])
+      assert self.gateway.confirm(intent["intent"], self.session, self.generation)
+      assert getattr(require_value(decode(path.read_bytes())), field) == value
 
   def test_sentry_corrupt_reset_rechecks_exact_source_and_session(self):
     from openpilot.starpilot.sentry_mode.preferences import KEY, decode

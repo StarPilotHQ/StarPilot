@@ -38,7 +38,8 @@ assert.match(CamerasPage.template, /snapshots.capture\(camera\)/)
 assert.match(SettingsPage.template, /\{\{ heading \}\}/)
 const app = readFileSync(new URL("../web/js/app.js", import.meta.url), "utf8")
 assert.match(app, /<PipPage v-else-if="\['\/cameras\/pip', '\/controls\/page\/pip'\]/)
-assert.match(app, /SentryEventsPage[^>]*\/cameras\/events[^>]*\/cameras\/sentry-settings/)
+assert.match(app, /sentryPage\(\)[^}]*\/cameras\/events[^}]*\/cameras\/sentry-settings/)
+assert.match(app, /<SentryEventsPage v-else-if="sentryPage"/)
 
 const captures = [], snapshots = [], revoked = []
 let timer, delay

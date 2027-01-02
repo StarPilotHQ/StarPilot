@@ -92,7 +92,7 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
                      base_brake_floor: float = A_CRUISE_MIN, selected_acceleration_max: float | None = None, faster_takeoffs: bool = False,
                      *, a_target_prev: float | None = None, ease_slc_braking: bool = False,
                      speed_step: bool = False, downhill_error: float | None = None, gentle_settle: bool = False,
-                     predicted_speed: float | None = None):
+                     predicted_speed: float | None = None, taper_delay: float | None = None):
   ceiling = TAKEOFF_ACCEL_MAX if faster_takeoffs else ACCEL_MAX
   max_accel = ceiling if e2e else get_max_accel(v_ego, faster_takeoffs)
   if selected_acceleration_max is not None and not e2e:
@@ -130,6 +130,11 @@ def get_cruise_accel(e2e, v_cruise, v_ego, a_cruise_prev, angle_steers, CP, dt, 
     speed_error = smooth_value(speed_error, a_cruise_prev, tau=1.0, dt=dt)
   target_accel = clip_float64(speed_error, cruise_min, max_accel)
   j_cruise = np.interp(v_ego, A_CRUISE_MAX_BP, J_CRUISE_VALS)
+  if taper_delay is not None and target_accel > 0.:
+    # Leave room to shed positive acceleration at the existing cruise jerk after actuator delay.
+    # Remaining speed gain = a * delay + a² / (2 * jerk). Never request braking here.
+    lag = j_cruise * taper_delay
+    target_accel = min(target_accel, math.sqrt(lag * lag + 2. * j_cruise * max(0., v_cruise - v_ego)) - lag)
   if speed_step and (v_cruise > v_ego or a_cruise_prev <= MODEL_Y_SPEED_STEP_LIFT_ACCEL):
     j_cruise = min(j_cruise, MODEL_Y_SPEED_STEP_JERK)
   decel_start = a_cruise_prev if a_target_prev is None else min(a_cruise_prev, a_target_prev)
@@ -171,7 +176,7 @@ class LongitudinalPlanner:
     self.curve_speed = CurveSpeed(dt)
     self.gentle_curve_slowdown = True
     self.personality_accel_boost = PersonalityAccelBoost(dt)
-    self.personality_boost_scale = 1.0
+    self.personality_boost_scale: float | None = None
     self.excess_personality_boost = 0.0
     self.encouragement = Encouragement()
     self.plan_drive_id = 0
@@ -597,13 +602,20 @@ class LongitudinalPlanner:
              self.force_stop_plan.forcing or self.force_stop_plan.should_stop or
              (coast_plan is not None and (coast_plan.force_decel or coast_plan.pulse_coasting)))):
       predicted_speed = self.v_desired_filter.x
+    taper_delay = None
+    if (self.CP.carFingerprint == HYUNDAI.KIA_NIRO_PHEV_2022 and predicted_speed is not None and e2e_active and
+        profile_eligible and v_ego >= 10. and not has_lead and cs.canValid and not cs.canTimeout and
+        self.allow_throttle and not self.fcw and not output_should_stop_e2e and not output_should_stop_mpc and
+        self.mpc.solution_status == 0 and 0. < action_delay <= 1.):
+      taper_delay = action_delay
     self.a_cruise = get_cruise_accel(e2e_active, v_cruise, v_ego,
                                      cruise_seed, steer_angle_without_offset, self.CP, self.dt,
                                      accel_coast, self.allow_throttle, cruise_profile,
                                      base_brake_floor=global_floor, selected_acceleration_max=selected_acceleration, faster_takeoffs=faster_takeoffs,
                                      a_target_prev=self.output_a_target,
                                      ease_slc_braking=v_cruise == ceiling.effective_mps and not relevant_lead, speed_step=speed_step,
-                                     downhill_error=downhill_error, gentle_settle=gentle_settle, predicted_speed=predicted_speed)
+                                     downhill_error=downhill_error, gentle_settle=gentle_settle, predicted_speed=predicted_speed,
+                                     taper_delay=taper_delay)
     if self.button_cruise is not None:
       button_target = self.button_cruise.sample(
         sm, now_ns=sample_now_ns, drive_id=drive_id, target_speed=v_cruise,
@@ -617,7 +629,9 @@ class LongitudinalPlanner:
         self.a_cruise = button_target
     cruise_should_stop = should_stop(v_ego, self.a_cruise, self.stop_speed)
 
-    relaxed = personality == log.LongitudinalPersonality.relaxed
+    # Without a StarPilot slider, keep the native personality curve.
+    native_boost = self.personality_boost_scale is None
+    scale = 1.0 if self.personality_boost_scale is None else self.personality_boost_scale
     curve_offset = 0.0
     roll = sm['vehicleParameters'].roll
     if (self.gentle_curve_slowdown and e2e_active and self.CP.openpilotLongitudinalControl and not reset_state and
@@ -650,21 +664,20 @@ class LongitudinalPlanner:
       lateral_accel=(v_ego ** 2 * steer_angle_without_offset * CV.DEG_TO_RAD / (self.CP.steerRatio * self.CP.wheelbase)
                      if self.CP.steerRatio > 0 and self.CP.wheelbase > 0 else math.inf),
       blocked=bool(boost_blocked or convergence_blocked or
-                   not (converge or traffic_mode is True) or self.personality_boost_scale == 0.0),
-      scale=self.personality_boost_scale, converge=converge,
+                   not (converge or traffic_mode is True) or scale == 0.0),
+      scale=scale, converge=converge,
       follow_seconds=float(self.mpc.params[0, 4]) if converge else None,
       uncapped=ceiling.effective_mps is None and navigation_target is None,
       slc_limited=ceiling.effective_mps is not None and navigation_target is None)
     extra_boost_model = encouraged_model
     personality_model = output_a_target_e2e
-    if boost_blocked or relaxed or traffic_mode is True or self.personality_boost_scale == 0.0:
+    if boost_blocked or traffic_mode is True or scale == 0.0 or (native_boost and personality == log.LongitudinalPersonality.relaxed):
       self.personality_accel_boost.reset()
       self.excess_personality_boost = 0.0
     else:
-      boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0)
+      boosted_model = self.personality_accel_boost.update(sm, output_a_target_e2e, 0.0, strength=None if native_boost else 1.0)
       # Crossing zero must not instantly multiply the bias accumulated while coasting.
       bonus = boosted_model - output_a_target_e2e
-      scale = self.personality_boost_scale
       excess = (scale - 1.0) * bonus if scale > 1.0 and output_a_target_e2e > 0.0 else 0.0
       self.excess_personality_boost = min(excess, self.excess_personality_boost + BOOST_RATE * self.dt)
       personality_model = output_a_target_e2e + min(scale, 1.0) * bonus + self.excess_personality_boost

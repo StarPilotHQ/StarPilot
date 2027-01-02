@@ -124,11 +124,12 @@ def test_dsp_cores_bind_dsp_networks_without_loading_opencv_models():
   assert verify.classifier_logits_layer == 'digit_scores' and verify._speed_face_filter.net is face
 
 
-@pytest.mark.parametrize('model,expected', [
-  ('comma tici', True), ('comma tizi', True), ('comma mici', True), ('comma tici2', False), ('unknown', False),
+@pytest.mark.parametrize('version,model,expected', [
+  ('20.8.4', 'comma tici', True), ('20.8.4', 'comma tizi', True), ('20.8.4', 'comma mici', True),
+  ('20.8.4', 'comma tici2', False), ('20.8.4', 'unknown', False), ('20.8.3', 'comma mici', True), ('20.8', 'comma mici', False),
 ])
-def test_supported_devices(model, expected, monkeypatch):
-  files = {'/VERSION': '20.8.3\n', '/sys/firmware/devicetree/base/model': model + '\x00'}
+def test_supported_devices(version, model, expected, monkeypatch):
+  files = {'/VERSION': version + '\n', '/sys/firmware/devicetree/base/model': model + '\x00'}
 
   def fake(p):
     return SimpleNamespace(is_file=lambda: p == '/AGNOS', read_text=lambda: files[p])

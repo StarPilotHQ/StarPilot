@@ -17,6 +17,11 @@ BUTTONS_DICT = {DISTANCE_REDUCE: ButtonType.gapAdjustCruise,
                 DISTANCE_INCREASE: ButtonType.gapAdjustCruise}
 
 
+# An automatic Stop & Go restart expires after this long at a standstill. Panda
+# enforces the same window with a small margin on top.
+AUTO_RESUME_FRAMES = 120 * 100
+
+
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
@@ -40,6 +45,8 @@ class CarState(CarStateBase):
     self.cruise_state_2 = 0
     self.wait_for_driver = False
     self.was_stopped = False
+    self.auto_resume = False
+    self.stopped_frames = 0
 
     self.prev_distance_button = 0
 
@@ -138,7 +145,16 @@ class CarState(CarStateBase):
     # cancel lateral first.
     self.is_activation_lever_pulled = bool(cp.vl["STEER_AND_AP_STALK"]["AP_ENABLE_COMMAND"])
     if ret.standstill and not self.was_stopped:
+      # Only a stop made by ACC itself may restart without the driver.
+      self.auto_resume = self.CP.openpilotLongitudinalControl and self.acc_enabled and not self.wait_for_driver
+      self.stopped_frames = 0
       self.wait_for_driver = True
+    self.stopped_frames += 1
+    if ret.brakePressed or ret.steerFaultPermanent or cp.vl["STEER_AND_AP_STALK"]["AP_CANCEL_COMMAND"] or \
+       (ret.standstill and self.stopped_frames > AUTO_RESUME_FRAMES):
+      self.auto_resume = False
+    if not ret.standstill and self.was_stopped and self.auto_resume:
+      self.wait_for_driver = False
     self.was_stopped = ret.standstill
     if cp.vl["STEER_AND_AP_STALK"]["AP_CANCEL_COMMAND"] or ret.steerFaultPermanent:
       self.main_on = False
@@ -149,13 +165,15 @@ class CarState(CarStateBase):
       self.wait_for_driver = True
     elif self.is_activation_lever_pulled and not self.prev_activation_lever_pulled:
       self.wait_for_driver = False
+      self.auto_resume = False
     elif not self.is_activation_lever_pulled and self.prev_activation_lever_pulled and not self.wait_for_driver:
       self.main_on = True
       self.acc_enabled = True
     self.prev_activation_lever_pulled = self.is_activation_lever_pulled
 
     if self.CP.openpilotLongitudinalControl:
-      ret.cruiseState.standstill = self.wait_for_driver or (ret.standstill and self.cruise_state_2 < 3)
+      ret.cruiseState.standstill = not (ret.standstill and self.auto_resume) and \
+                                   (self.wait_for_driver or (ret.standstill and self.cruise_state_2 < 3))
 
     ret.cruiseState.available = self.main_on
     ret.cruiseState.enabled = self.acc_enabled

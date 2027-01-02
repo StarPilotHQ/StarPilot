@@ -5,6 +5,8 @@
 #include <string.h>
 static uint32_t now_us;
 uint32_t board_microsecond_timer_get(void) { return now_us; }
+#include "opendbc/safety/can.h"
+void board_can_send(CANPacket_t *, uint8_t, bool);
 #include "board/paired_safety.h"
 static unsigned emitted;
 static CANPacket_t frames[2];
@@ -46,11 +48,11 @@ static void bolt(void) {
   receive(0xBD,7,(uint8_t[7]){32});
   now_us += 50000;
   paired_request(3);
-  assert(!controls_allowed && paired_permissions()==1);
+  assert(!safety.controls_allowed && paired_permissions()==1);
   assert(paired_tx(&steer));
   dual_secondary.setup(19,0,now_us);
   assert(!paired_tx(&steer));
-  assert(redundancy_fault && !controls_allowed && !paired_permissions() && !paired_requests());
+  assert(redundancy_fault && !safety.controls_allowed && !paired_permissions() && !paired_requests());
   assert(paired_setup(4,0xC110)==-1);
   assert(paired_setup(0,0)==0);
   assert(!paired_tx(&steer));
@@ -58,14 +60,45 @@ static void bolt(void) {
 int main(int argc,char **argv) {
   assert(argc==2);
   CANPacket_t msg={.addr=0x115,.data_len_code=6};
-  if (!strcmp(argv[1],"bolt")) {
+  if (!strcmp(argv[1],"setup")) {
+    assert(paired_setup(SAFETY_GM, 0)==0);
+    paired_tick();
+    assert(!redundancy_fault);
+    safety_setup.gm_pcm_cruise = !safety_setup.gm_pcm_cruise;
+    paired_tick();
+    assert(redundancy_fault && !safety.controls_allowed && !paired_tx(&msg));
+  } else if (!strcmp(argv[1],"ford")) {
+    assert(paired_setup(SAFETY_FORD, 32U << 9)==0);
+    assert(ford_bp_lateral);
+    paired_tick();
+    assert(!redundancy_fault);
+    desired_path_angle_last ^= 1;
+    paired_tick();
+    assert(redundancy_fault && !safety.controls_allowed && !paired_tx(&msg));
+  } else if (!strcmp(argv[1],"speed") || !strcmp(argv[1],"speed2") || !strcmp(argv[1],"curvature") || !strcmp(argv[1],"pinion")) {
+    assert(paired_setup(SAFETY_FORD, 35U << 9)==0);
+    assert(ford_bp_pinion_params == &ford_pinion_geometry[1]);
+    paired_tick();
+    assert(!redundancy_fault);
+    if (!strcmp(argv[1],"speed")) {
+      vehicle_speed.min ^= 1;
+    } else if (!strcmp(argv[1],"speed2")) {
+      vehicle_speed_2.values[2] ^= 1;
+    } else if (!strcmp(argv[1],"curvature")) {
+      curvature_state.desired_last ^= 1;
+    } else {
+      ford_bp_pinion_params = &ford_pinion_geometry[2];
+    }
+    paired_tick();
+    assert(redundancy_fault && !safety.controls_allowed && !paired_tx(&msg));
+  } else if (!strcmp(argv[1],"bolt")) {
     bolt();
   } else if (!strcmp(argv[1],"state")) {
     assert(paired_setup(17,1)==0);
-    assert(controls_allowed);
-    desired_torque_last ^= 1;
+    assert(safety.controls_allowed);
+    safety.desired_torque_last ^= 1;
     paired_tick();
-    assert(redundancy_fault && !controls_allowed && !paired_tx(&msg));
+    assert(redundancy_fault && !safety.controls_allowed && !paired_tx(&msg));
   } else if (!strcmp(argv[1],"radar")) {
     assert(paired_setup(39,2)==0);
     assert(paired_rx(&msg));
@@ -79,13 +112,13 @@ int main(int argc,char **argv) {
     CANPacket_t out={0};
     bool replaced=false;
     assert(paired_forward(&msg,&out,&replaced)==2);
-    assert(paired_tx(&msg) && controls_allowed);
+    assert(paired_tx(&msg) && safety.controls_allowed);
     paired_tick();
     check_engaged();
     dual_secondary.check_heartbeat();
     assert(!redundancy_fault);
-    controls_allowed=false;
-    assert(!paired_tx(&msg) && redundancy_fault && !controls_allowed);
+    safety.controls_allowed=false;
+    assert(!paired_tx(&msg) && redundancy_fault && !safety.controls_allowed);
     assert(paired_forward(&msg,&out,&replaced)==-1);
   }
   puts(argv[1]);

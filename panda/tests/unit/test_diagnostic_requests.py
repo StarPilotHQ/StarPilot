@@ -12,6 +12,7 @@ from panda import Panda, McuType
   ('inject_hardfault', (), 0xeb, False),
   ('inject_nmi', (), 0xec, False),
   ('inject_interrupt_fault', (2,), 0xef, True),
+  ('inject_interrupt_fault', (8, 77), 0xef, True),
   ('inject_mpu_fault', (), 0xee, True),
   ('inject_stack_overflow', (), 0xf0, True),
   ('inject_self_test_failure', (2,), 0xed, True),

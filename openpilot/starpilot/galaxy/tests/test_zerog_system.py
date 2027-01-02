@@ -46,7 +46,7 @@ class TestSystemPackage(TestCase):
       file.write_text("changed\n")
     (self.layer / "module.json").write_text(json.dumps({"base": self.base}))
     self.meta = self.dir / "metadata"
-    self.meta.write_bytes(zg.encode({"id": "port", "name": "Port", "description": "Test", "author": "Test", "version": "1.0.0"}))
+    self.meta.write_bytes(zg.encode({"id": "port", "experimental": True, "name": "Port", "description": "Test", "author": "Test", "version": "1.0.0"}))
     self.out = self.dir / "port"
 
   def tearDown(self):
@@ -63,6 +63,38 @@ class TestSystemPackage(TestCase):
       zg.read_catalog(src, index, None)
     row = zg.read_catalog(src, dict(index, format=5), None)["packages"][0]
     return dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
+
+  def test_vehicle_data_and_limit_edits_in_the_same_file(self):
+    from openpilot.starpilot.connect import provider
+    path = "opendbc_repo/opendbc/car/values.py"
+    original = source.git(self.repo, "rev-parse", self.base + ":" + path).decode().strip()
+    src = {"host": "github", "project": "owner/ZeroG", "commit": "a" * 40, "branch": "main"}
+    port = {"platforms": ["DODGE_INTREPID_2003"], "dashcam": False, "firmware": {}}
+
+    def stage(data):
+      files = [{"path": path, "size": len(data), "sha256": zg.digest(data)}]
+      row = zg.package(src, dict(json.loads(self.meta.read_bytes()), base=self.base, files=files, requires={path: original}, port=port))
+      item = dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
+      with mock.patch.object(native, "run_child"):
+        native.stage(self.root, item, lambda *_: data, lambda: True)
+      return item
+
+    self.enterContext(mock.patch.object(provider, "root_path", return_value=self.dir))
+    cloud = self.enterContext(mock.patch.object(provider, "configuration", return_value={"active": "comma", "selected": "comma"}))
+    old = stage(b"NAME = 'Updated'\nACCEL_MIN = -4.0\nACCEL_MAX = 4.0\nMAX_LAT_ACCEL = 4.0\n")
+    self.assertFalse(native.policy.required(old))
+    for change in (b"MAX_LAT_ACCEL = 4.1", b"ACCEL_MIN = -4.01", b"ACCEL_MAX = 4.01"):
+      with self.assertRaisesRegex(ValueError, "Requires Konik"):
+        stage(change + b"\n")
+    with self.assertRaisesRegex(ValueError, "Requires Konik"):
+      stage(b"STEER_MAX = 100\n")
+    self.assertTrue((self.root / "ports" / old["slot"]).is_dir())
+    cloud.return_value = {"active": "konik", "selected": "konik"}
+    changed = stage(b"STEER_MAX = 100\n")
+    self.assertEqual(native.policy.required(changed), "konik")
+    cloud.return_value = {"active": "comma", "selected": "comma"}
+    self.assertFalse(native.provider_ready(changed))
+    self.assertTrue(native.provider_ready(old))
 
   def test_new_controller_helper_and_worker_can_share_a_native_port(self):
     path = "openpilot/selfdrive/controls/lib/sample_helper.py"
@@ -309,6 +341,52 @@ class TestSystemPackage(TestCase):
       with self.assertRaisesRegex(ValueError, "conflict"):
         native.merge_object(original, a, b, "conflict")
 
+  def test_firmware_provider_is_checked_on_verified_source_before_build(self):
+    from openpilot.starpilot.connect import provider
+    path = "opendbc_repo/opendbc/safety/modes/body.h"
+    stock = b"const TorqueSteeringLimits limits = {.max_torque = 300};\nint bus = 1;\n"
+    base = self.release(self.original, **{path: stock, "panda/board/obj/release": b"release", "upstream-sync.json": b"{}"})
+    source.git(self.repo, "update-ref", "--no-deref", "HEAD", base)
+    pin = source.git(self.repo, "rev-parse", base + ":" + path).decode().strip()
+    cloud = self.enterContext(mock.patch.object(provider, "configuration", return_value={"active": "comma", "selected": "comma"}))
+    self.enterContext(mock.patch.object(provider, "root_path", return_value=self.dir))
+    self.enterContext(mock.patch.object(native, "safety_dependencies", return_value=""))
+    child = self.enterContext(mock.patch.object(native, "run_child"))
+
+    def compiler(dest, env, allowed, profile):
+      obj = dest / "panda/board/obj"
+      obj.mkdir()
+      (obj / (profile + ".bin.signed")).write_bytes(b"fixture")
+      return zg.digest(b"fixture")
+
+    build = self.enterContext(mock.patch.object(native, "build_panda", side_effect=compiler))
+
+    def stage(code, image=None):
+      src = {"host": "github", "project": "owner/ZeroG", "commit": "a" * 40, "branch": "main"}
+      files = [{"path": path, "size": len(code), "sha256": zg.digest(code)}]
+      port = {"platforms": ["BODY"], "dashcam": False, "firmware": {"panda_h7": image or zg.digest(b"fixture")}}
+      row = zg.package(src, dict(json.loads(self.meta.read_bytes()), base=base, files=files, requires={path: pin}, port=port))
+      item = dict(row, **src, source="local", consent=row["manifest"], enabled=True, assets={})
+      native.stage(self.root, item, lambda *_: code, lambda: True, profile="panda_h7")
+      return item
+
+    bus_edit = stock.replace(b"bus = 1", b"bus = 2")
+    previous = stage(bus_edit)
+    self.assertFalse(native.policy.required(previous))
+    self.assertTrue(any("safety" in call.args[0] for call in child.call_args_list))
+    raised = bus_edit.replace(b"300", b"400")
+    with self.assertRaisesRegex(ValueError, "Requires Konik"):
+      stage(raised)
+    self.assertEqual(build.call_count, 1)
+    with self.assertRaisesRegex(ValueError, "differs from the reviewed firmware"):
+      stage(bus_edit, "f" * 64)
+    cloud.return_value = {"active": "konik", "selected": "konik"}
+    changed = stage(raised)
+    cloud.return_value = {"active": "comma", "selected": "comma"}
+    with self.assertRaisesRegex(ValueError, "Requires Konik"):
+      native.check_slot(self.root, changed)
+    self.assertEqual((native.check_slot(self.root, previous) / path).read_bytes(), bus_edit)
+
   def test_firmware_conflicts_stop_before_build(self):
     item = self.package()
     item["port"]["firmware"] = {"panda_h7": "a" * 64}
@@ -350,7 +428,7 @@ class TestSystemPackage(TestCase):
     tip = source.git(self.repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                      "commit-tree", tree, "-p", self.base, "-m", "Test").decode().strip()
     (self.repo / self.name).write_text("original\n")
-    report = source.export(self.repo, self.base, tip, self.out, runtime_only=True)
+    report = source.export(self.repo, self.base, tip, self.out, experimental=False, runtime_only=True)
     self.assertEqual(report["developmentOnly"], [test])
     self.assertEqual((self.out / "files" / self.name).read_text(), "changed\n")
     self.assertFalse((self.out / "files" / test).exists())
@@ -918,6 +996,7 @@ class TestSystemPackage(TestCase):
     rule = {"safetyMode": mode, "system": True, "dashcam": True, "firmware": {"panda_h7": "a" * 64}, "platforms": ["DODGE_INTREPID_2003"]}
     item = {"port": rule, "files": [{"path": p} for p in files], "experimental": True, "requires": pin}
     self.assertEqual(native.validate_port(item), rule)
+    self.assertIsNone(native.policy.required(item))
     for fields in ({"safetyMode": None}, {"system": False}, {"firmware": {}}):
       with self.assertRaises(ValueError):
         native.validate_port(dict(item, port=dict(rule, **fields)))

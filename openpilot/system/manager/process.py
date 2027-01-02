@@ -43,8 +43,9 @@ def launcher(proc: str, name: str) -> None:
     raise
 
 
-def nativelauncher(pargs: list[str], cwd: str, name: str) -> None:
+def nativelauncher(pargs: list[str], cwd: str, name: str, env: dict[str, str] | None = None) -> None:
   os.environ['MANAGER_DAEMON'] = name
+  os.environ.update(env or {})
 
   # exec the process
   os.chdir(cwd)
@@ -163,6 +164,34 @@ class NativeProcess(ManagerProcess):
     self.shutting_down = False
 
 
+class CameraProcess(NativeProcess):
+  """A camera process that restarts when the set of cameras it needs changes."""
+  def __init__(self, name, cwd, cmdline, should_run, cameras_off, enabled=True):
+    super().__init__(name, cwd, cmdline, should_run, enabled=enabled)
+    self.cameras_off = cameras_off
+    self.wanted: dict[str, str] = {}
+    self.launched: dict[str, str] = {}
+
+  def outdated(self, started: bool, params: Params, CP: car.CarParams) -> bool:
+    self.wanted = self.cameras_off(started, params, CP)
+    return self.proc is not None and self.launched != self.wanted
+
+  def start(self) -> None:
+    # In case we only tried a non blocking stop we need to stop it before restarting
+    if self.shutting_down:
+      self.stop(block=False)
+
+    if self.proc is not None:
+      return
+
+    self.launched = dict(self.wanted)
+    cloudlog.info(f"starting process {self.name} {' '.join(self.launched)}")
+    self.proc = Process(name=self.name, target=self.launcher,
+                        args=(self.cmdline, os.path.join(BASEDIR, self.cwd), self.name, self.launched))
+    self.proc.start()
+    self.shutting_down = False
+
+
 class PythonProcess(ManagerProcess):
   def __init__(self, name, module, should_run, enabled=True, sigkill=False, restart_on_exit=False):
     self.name = name
@@ -269,6 +298,13 @@ def ensure_running(procs: ValuesView[ManagerProcess], started: bool, params: Par
       running.append(p)
     else:
       p.stop(block=False)
+
+  # modeld and the encoders list the cameras once, so an old set must be gone before anything starts.
+  outdated = [p for p in running if isinstance(p, CameraProcess) and p.outdated(started, params, CP)]
+  for p in outdated:
+    p.stop(block=False)
+  for p in outdated:
+    p.stop()
 
   for p in running:
     if isinstance(p, PythonProcess) and not p.recover():

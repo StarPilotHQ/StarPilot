@@ -1,0 +1,43 @@
+{
+  "author": "firestar5683",
+  "base": "375657d241cef13a252b1140813d8e6ef3f78512",
+  "description": "2003 Dodge Intrepid · LH platform. A native example port for the SE, ES and SXT. Dashcam Mode only.",
+  "files": [
+    {
+      "path": "opendbc_repo/opendbc/car/dodge/interface.py",
+      "sha256": "60daa331b69ca3a7d8ab0b4f5eb46fb91fa1aae85b49c38881305fece1741d08",
+      "size": 386
+    },
+    {
+      "path": "opendbc_repo/opendbc/car/dodge/values.py",
+      "sha256": "1eb0192a7d344871309fa796b3b656cf64294b936a00945c960ddb4df5c1597c",
+      "size": 382
+    },
+    {
+      "path": "opendbc_repo/opendbc/car/torque_data/substitute.toml",
+      "sha256": "1225ea35ddbf71b358f31dc38c555df28ae5912188a8ca2a9ce1d271885e1002",
+      "size": 5553
+    },
+    {
+      "path": "opendbc_repo/opendbc/car/values.py",
+      "sha256": "dbe68125c50117bbf883b48bac86c0b832cc93c59f5d65a4fe2983cd81bd1124",
+      "size": 1357
+    },
+    {
+      "path": "pictures/intrepid.jpg",
+      "sha256": "14bc7266787cd8908631612e4229515e6c944ca4e666358e8053b0f6c591a17f",
+      "size": 74111
+    }
+  ],
+  "id": "dodge-intrepid",
+  "name": "Dodge Intrepid Port",
+  "notes": "Install while parked and restart. Pick Dodge Intrepid 2003 in Vehicle Settings and restart again. No steering, cruise or automatic detection. Return to Auto before disabling.",
+  "pictures": [
+    "pictures/intrepid.jpg"
+  ],
+  "requires": {
+    "opendbc_repo/opendbc/car/torque_data/substitute.toml": "e5bf2d33ed497b39383213aa35a86ab208701fd7",
+    "opendbc_repo/opendbc/car/values.py": "23ddf2a50b4001da0a49f5fc421a8192449a136e"
+  },
+  "version": "1.0.0"
+}

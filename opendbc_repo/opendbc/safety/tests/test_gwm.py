@@ -110,9 +110,10 @@ class TestGwmSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyTest,
     def stalk(**values):
       return self.packer.make_can_msg_safety("STEER_AND_AP_STALK", 2, values, fix_checksum=fix_checksum)
 
+    # Stopping without ACC engaged never opens the automatic restart window.
+    self.assertTrue(self._rx(self._speed_msg(0)))
     self.safety.set_controls_allowed(True)
     self.assertFalse(self._tx(stalk(AP_ENABLE_COMMAND=1)))
-    self.assertTrue(self._rx(self._speed_msg(0)))
     self.assertFalse(self._tx(self._send_gas_msg(100)))
     self.assertTrue(self._tx(self._send_brake_msg(50)))
     self.assertTrue(self._rx(self._pcm_status_msg(True)))
@@ -126,6 +127,77 @@ class TestGwmSafety(common.CarSafetyTest, common.MotorTorqueSteeringSafetyTest,
     self.assertFalse(self._tx(stalk()))
     self.assertFalse(self._tx(stalk(AP_ENABLE_COMMAND=1)))
     self.assertTrue(self._tx(stalk(AP_CANCEL_COMMAND=1)))
+
+  def _stop_with_acc(self, t=0):
+    self.setUp()
+    self.safety.set_timer(t)
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._speed_msg(10))
+    self._rx(self._stalk_idle())
+    self._rx(self._speed_msg(0))
+    self.assertTrue(self.safety.get_controls_allowed())
+
+  def _stalk_idle(self):
+    return self.packer.make_can_msg_safety("STEER_AND_AP_STALK", 0, {}, fix_checksum=fix_checksum)
+
+  def _resume_pull(self, **values):
+    return self._tx(self.packer.make_can_msg_safety("STEER_AND_AP_STALK", 2, {"AP_ENABLE_COMMAND": 1, **values},
+                                                    fix_checksum=fix_checksum))
+
+  def test_auto_resume_only_after_acc_stop(self):
+    self._stop_with_acc()
+    self.assertTrue(self._resume_pull())
+    self.assertFalse(self._resume_pull(AP_CANCEL_COMMAND=1))
+    self.assertFalse(self._resume_pull(AP_INCREASE_SPEED_COMMAND=1))
+    self.assertTrue(self._tx(self._send_gas_msg(100)))
+
+    # Once the car moves, gas stays available and the pull ends after a short grace.
+    self._rx(self._speed_msg(1))
+    self.assertTrue(self._resume_pull())
+    self.safety.set_timer(100001)
+    self._rx(self._stalk_idle())
+    self.assertFalse(self._resume_pull())
+    self.assertTrue(self._tx(self._send_gas_msg(100)))
+    # A pull is never accepted while driving, a later ACC stop opens a new window.
+    self._rx(self._speed_msg(0))
+    self.assertTrue(self._resume_pull())
+
+  def test_no_automatic_pull_with_stock_acc(self):
+    self.safety.set_safety_hooks(self.SAFETY_MODEL, 0)
+    self.safety.init_tests()
+    self._rx(self._pcm_status_msg(True))
+    self._rx(self._speed_msg(10))
+    self._rx(self._stalk_idle())
+    self._rx(self._speed_msg(0))
+    self.assertTrue(self.safety.get_controls_allowed())
+    self.assertFalse(self._resume_pull())
+
+  def test_auto_resume_window_closes(self):
+    closers = {
+      "brake": (self._user_brake_msg, (1,)),
+      "cancel": (self._pcm_status_msg, (False,)),
+      "eps": (lambda: self.packer.make_can_msg_safety("RX_STEER_RELATED", 0, {"EPS_FAULT_PERMANENT": 1}), ()),
+    }
+    for name, (msg, args) in closers.items():
+      with self.subTest(name):
+        self._stop_with_acc()
+        self._rx(msg(*args))
+        # Not even regaining controls reopens it; only a real stalk pull does.
+        self._rx(self._user_brake_msg(0))
+        self.safety.set_controls_allowed(True)
+        self.assertFalse(self._resume_pull())
+        self.assertFalse(self._tx(self._send_gas_msg(100)))
+
+  def test_auto_resume_expires(self):
+    for elapsed, allowed in ((124_000_000, True), (126_000_000, False)):
+      with self.subTest(elapsed=elapsed):
+        self._stop_with_acc()
+        self.safety.set_timer(elapsed)
+        self._rx(self._speed_msg(0))
+        self._rx(self._stalk_idle())
+        self.assertEqual(self._resume_pull(), allowed)
+        self.assertEqual(self._tx(self._send_gas_msg(100)), allowed)
+        self.assertTrue(self._tx(self._send_brake_msg(50)))
 
   def test_eps_fault_disarms_and_feedback_is_forwarded(self):
     self.assertTrue(self._rx(self._pcm_status_msg(True)))

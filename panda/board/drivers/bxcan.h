@@ -175,7 +175,7 @@ void can_rx(uint8_t can_number) {
     bus_fwd_num = paired_forward(&to_push, &to_send, &replaced);
     EXIT_CRITICAL();
 #elif defined(ALLOW_DEBUG)
-    if ((current_safety_mode == SAFETY_VOLKSWAGEN_MQB) && safety_uses_forward_transform(&to_push)) {
+    if ((safety.current_safety_mode == SAFETY_VOLKSWAGEN_MQB) && safety_uses_forward_transform(&to_push)) {
       bus_fwd_num = safety_fwd_output_hook(&to_push, &to_send, &replaced);
     } else {
       bus_fwd_num = safety_fwd_packet_hook(&to_push);

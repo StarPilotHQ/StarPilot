@@ -82,22 +82,22 @@ static void vw_aol_request(uint8_t mask) {
 
 static uint8_t vw_aol_request_mask(void) {
   const bool expired = vw_aol_requested &&
-    (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+    (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const uint32_t grant_age = safety_get_ts_elapsed(microsecond_timer_get(), vw_aol_grant_ts);
   const bool pending_expired = vw_aol_pending && (grant_age > AOL_HOST_REQUEST_TIMEOUT_US);
-  const bool vw_controls_heartbeat_lost = !heartbeat_engaged && (!vw_aol_longitudinal || vw_aol_session) && !vw_aol_main_neutral;
+  const bool vw_controls_heartbeat_lost = !safety.heartbeat_engaged && (!vw_aol_longitudinal || vw_aol_session) && !vw_aol_main_neutral;
   uint8_t request = 0U;
-  if (!vw_aol_enabled || relay_malfunction || expired || safety_rx_checks_invalid ||
+  if (!vw_aol_enabled || safety.relay_malfunction || expired || safety.safety_rx_checks_invalid ||
       vw_controls_heartbeat_lost || pending_expired || !aol_rx_healthy() || !vw_aol_current()) {
     vw_aol_clear();
-  } else if (heartbeat_engaged) {
+  } else if (safety.heartbeat_engaged) {
     // A physical release may precede the host join; it cannot authorize output.
-    const bool acknowledged = !vw_aol_pending || (((aol_host_axis_mask & 2U) != 0U) &&
-      (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) < grant_age));
+    const bool acknowledged = !vw_aol_pending || (((safety.aol_host_axis_mask & 2U) != 0U) &&
+      (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) < grant_age));
     if (acknowledged) {
       vw_aol_pending = false;
       vw_aol_session = true;
-      request = aol_host_axis_mask;
+      request = safety.aol_host_axis_mask;
     }
   } else {
   }
@@ -107,13 +107,13 @@ static uint8_t vw_aol_request_mask(void) {
 static uint8_t vw_aol_permission(void) {
   const uint8_t request = vw_aol_request_mask();
   uint8_t permission = 0U;
-  if (acc_main_on && vehicle_moving && vw_aol_gear_drive && vw_aol_eps_ready &&
+  if (safety.acc_main_on && safety.vehicle_moving && vw_aol_gear_drive && vw_aol_eps_ready &&
       vw_aol_token) {
     permission = request & 1U;
   }
   // Stock ACC never grants LONG. DEBUG OP-long requires its ordinary native grant,
   // fresh host request and current physical sources; lateral token cannot enable speed control.
-  if (vw_aol_longitudinal && vw_aol_long_armed && acc_main_on && vw_aol_gear_drive && controls_allowed && !brake_pressed) {
+  if (vw_aol_longitudinal && vw_aol_long_armed && safety.acc_main_on && vw_aol_gear_drive && safety.controls_allowed && !safety.brake_pressed) {
     permission |= request & 2U;
   }
   return permission;
@@ -158,7 +158,7 @@ static void vw_aol_optional_rx(const CANPacket_t *msg) {
 }
 
 static void vw_aol_rx(const CANPacket_t *msg) {
-  if (vw_aol_longitudinal && brake_pressed && (!brake_pressed_prev || vehicle_moving)) {
+  if (vw_aol_longitudinal && safety.brake_pressed && (!safety.brake_pressed_prev || safety.vehicle_moving)) {
     vw_aol_long_armed = false;
   }
   if (vw_aol_enabled) {
@@ -178,24 +178,24 @@ static void vw_aol_rx(const CANPacket_t *msg) {
       vw_aol_cruise_engaged = engaged;
       vw_aol_seen |= 1U;
       vw_aol_main_ts = microsecond_timer_get();
-      if (!aol_rx_healthy() || !vw_aol_current() || safety_rx_checks_invalid) {
+      if (!aol_rx_healthy() || !vw_aol_current() || safety.safety_rx_checks_invalid) {
         vw_aol_clear();
-      } else if (!acc_main_on) {
+      } else if (!safety.acc_main_on) {
         vw_aol_initial_main = false;
         vw_aol_clear();
         // A fresh physical OFF may wait for the host heartbeat; all output remains denied.
         vw_aol_main_neutral = ((msg->data[3] & 7U) < 2U);
-      } else if (!heartbeat_engaged && (!vw_aol_longitudinal || vw_aol_session) && !vw_aol_main_neutral) {
+      } else if (!safety.heartbeat_engaged && (!vw_aol_longitudinal || vw_aol_session) && !vw_aol_main_neutral) {
         vw_aol_clear();
-      } else if (heartbeat_engaged && vehicle_moving && vw_aol_initial_main && vw_aol_gear_drive && vw_aol_eps_ready && !brake_pressed) {
+      } else if (safety.heartbeat_engaged && safety.vehicle_moving && vw_aol_initial_main && vw_aol_gear_drive && vw_aol_eps_ready && !safety.brake_pressed) {
         // Fresh complete physical MAIN-on startup grants LAT only. It never restores a cleared drive session.
         vw_aol_initial_main = false;
         vw_aol_token = true;
-      } else if (!vw_aol_longitudinal && engage_edge && controls_allowed && vw_aol_gear_drive && vw_aol_eps_ready && !brake_pressed) {
+      } else if (!vw_aol_longitudinal && engage_edge && safety.controls_allowed && vw_aol_gear_drive && vw_aol_eps_ready && !safety.brake_pressed) {
         // A fresh stock engagement supplies native arm; host still requires its own current intent.
         vw_aol_token = true;
         vw_aol_main_neutral = false;
-      } else if (vw_aol_main_neutral && heartbeat_engaged && vehicle_moving && vw_aol_gear_drive && vw_aol_eps_ready && !brake_pressed) {
+      } else if (vw_aol_main_neutral && safety.heartbeat_engaged && safety.vehicle_moving && vw_aol_gear_drive && vw_aol_eps_ready && !safety.brake_pressed) {
         vw_aol_token = true;
         vw_aol_main_neutral = false;
       } else {
@@ -211,18 +211,18 @@ static void vw_aol_rx(const CANPacket_t *msg) {
         vw_aol_buttons = 0U;
         vw_aol_pending = false;
       } else if (vw_aol_longitudinal) {
-        const bool healthy = (heartbeat_engaged || !vw_aol_session) && !relay_malfunction && aol_rx_healthy() && vw_aol_current() && !safety_rx_checks_invalid;
+        const bool healthy = (safety.heartbeat_engaged || !vw_aol_session) && !safety.relay_malfunction && aol_rx_healthy() && vw_aol_current() && !safety.safety_rx_checks_invalid;
         const uint8_t buttons = (GET_BIT(msg, 16U) ? 1U : 0U) | (GET_BIT(msg, 19U) ? 2U : 0U);
         if (!healthy) {
           vw_aol_clear();
         } else if (buttons == 0U) {
-          if (((vw_aol_buttons & 3U) != 0U) && controls_allowed && acc_main_on &&
-              vw_aol_gear_drive && vw_aol_eps_ready && (!brake_pressed || (!vw_aol_manual && !vehicle_moving))) {
+          if (((vw_aol_buttons & 3U) != 0U) && safety.controls_allowed && safety.acc_main_on &&
+              vw_aol_gear_drive && vw_aol_eps_ready && (!safety.brake_pressed || (!vw_aol_manual && !safety.vehicle_moving))) {
             vw_aol_initial_main = false;
             vw_aol_token = true;
             vw_aol_long_armed = true;
-            vw_aol_pending = !heartbeat_engaged;
-            vw_aol_session = heartbeat_engaged;
+            vw_aol_pending = !safety.heartbeat_engaged;
+            vw_aol_session = safety.heartbeat_engaged;
             vw_aol_grant_ts = microsecond_timer_get();
           }
           vw_aol_buttons = 4U;

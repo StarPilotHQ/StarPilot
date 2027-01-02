@@ -378,6 +378,18 @@ def validate_update_revision(repo: str, revision: str, branch: str) -> bool:
   return False
 
 
+def clean_overlay(progress):
+  cmd = ["git", "clean", "-xdff"]
+  try:
+    return run(cmd, OVERLAY_MERGED, progress=progress)
+  except subprocess.CalledProcessError as error:
+    # Root workers on older releases could leave unwritable bytecode in the lower layer.
+    if not re.search(rb"(?m)^warning: failed to remove (?:[^\n]*/)?__pycache__/[^/\n]+\.pyc: Permission denied$", error.output or b""):
+      raise
+    cloudlog.warning("Retrying update cleanup without Python bytecode")
+    return run([*cmd, "-e", "**/__pycache__/*.pyc"], OVERLAY_MERGED, progress=progress)
+
+
 def finalize_update(progress=None) -> None:
   """Take the current OverlayFS merged view and finalize a copy outside of
   OverlayFS, ready to be swapped-in at BASEDIR. Copy using shutil.copytree"""
@@ -420,9 +432,11 @@ def finalize_update(progress=None) -> None:
       reported = now
     return destination
   started = time.monotonic()
-  def ignore_readiness_marker(directory, names):
+  def ignore_staging_files(directory, names):
+    if Path(directory).name == '__pycache__':
+      return {name for name in names if name.endswith('.pyc')}
     return {'.overlay_consistent'} if Path(directory) == Path(OVERLAY_MERGED) else set()
-  shutil.copytree(OVERLAY_MERGED, FINALIZED, symlinks=True, copy_function=copy_file, ignore=ignore_readiness_marker)
+  shutil.copytree(OVERLAY_MERGED, FINALIZED, symlinks=True, copy_function=copy_file, ignore=ignore_staging_files)
   cloudlog.event('update copy complete', duration=time.monotonic() - started, files=copied)
 
   if progress is not None:
@@ -1010,9 +1024,9 @@ class Updater:
       ["git", "checkout", '--progress', "--force", "--no-recurse-submodules", "-B", branch, fetched_commit],
       ["git", "branch", "--set-upstream-to", f"origin/{branch}"],
       ["git", "reset", "--hard", "--no-recurse-submodules"],
-      ["git", "clean", "-xdff"],
     ]
     r = [run(cmd, OVERLAY_MERGED, download=cmd[1] in ('checkout', 'reset'), progress=apply_progress) for cmd in cmds]
+    r.append(clean_overlay(apply_progress))
     validate_update_revision(OVERLAY_MERGED, "HEAD", branch)
     if (zerog_compat.ROOT / "state.json").exists():
       from openpilot.starpilot.software.zerog_native import needs_update, prepare_update

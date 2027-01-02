@@ -98,7 +98,8 @@ def forget_app_keys(address):
 
 # Video and files never cross the Galaxy tunnel; remote replay video uses replay_channel.py.
 LOCAL_ONLY_ROUTES = ('/api/replay/media', '/api/replay/export-', '/api/recordings/route/', '/api/recordings/media/',
-                     '/api/recordings/files/', '/api/recordings/logs/', '/api/recordings/action', '/api/recordings/delete-videos')
+                     '/api/recordings/files/', '/api/recordings/logs/', '/api/recordings/action', '/api/recordings/delete-videos',
+                     '/api/sentry/video/', '/api/sentry/clip/')
 
 
 def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashes=None, software=None, maps=None, models=None, settings=None,
@@ -229,7 +230,10 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   recording_media_lock = threading.Lock()
   summary_source = segment_summary
   summary_lock = threading.Lock()
-  motion_events = sentry_events if sentry_events is not None else SentryEvents()
+  if sentry_events is None:
+    from openpilot.starpilot.sentry_mode.status import RuntimeStatus
+    sentry_events = SentryEvents(recording=RuntimeStatus().recording_clips)
+  motion_events = sentry_events
   sentry_events_lock = threading.Lock()
   simulation_busy = threading.Event()
   last_simulation = [float("-inf")]
@@ -251,7 +255,8 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
   else:
     live = live_camera
   from openpilot.starpilot.galaxy.replay_channel import ReplayChannels
-  replay_channels = replay_channel if replay_channel is not None else ReplayChannels(replay_api, live.path.parent, footage=lambda: local_media())
+  replay_channels = replay_channel if replay_channel is not None else ReplayChannels(
+    replay_api, live.path.parent, footage=lambda: local_media(), sentry=lambda event, camera: motion_events.video(event, camera))
   pairing = remote_pairing if remote_pairing is not None else default_remote_pairing()
   pairing_authority = None
   device_name = DeviceName(pairing.root)
@@ -1749,6 +1754,30 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         else:
           if self.require_session():
             self.json(200, result)
+      elif path.startswith('/api/sentry/video/'):
+        if not self.require_session():
+          return
+        parts = path.removeprefix('/api/sentry/video/').split('/')
+        if len(parts) != 2:
+          self.json(400, {'error': 'Choose an event camera'})
+          return
+        try:
+          lease = motion_events.video(*parts)
+        except SentryEventsUnavailable:
+          self.json(404, {'error': 'Event video unavailable'})
+        else:
+          self.send_recording(lease)
+      elif path.startswith('/api/sentry/clip/'):
+        if not self.require_session():
+          return
+        try:
+          selection = path.removeprefix('/api/sentry/clip/').split('/', 1)
+          body = motion_events.clip(*selection)
+        except SentryEventsUnavailable:
+          self.json(404, {'error': 'Event video unavailable'})
+        else:
+          if self.require_session():
+            self.respond(200, body, 'video/h264')
       elif path.startswith('/api/sentry/image/'):
         if not self.require_session():
           return
@@ -2109,7 +2138,7 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
                       '/api/zerog', '/api/zerog/module',
                       '/api/sounds/preview', '/api/sounds/download', '/api/sounds/cancel', '/api/sounds/delete', '/api/software/action', '/api/drives/ignore',
                       '/api/recordings/delete-videos', '/api/sentry/notifications', '/api/sentry/notifications/photo-test', '/api/sentry/events/delete',
-                      '/api/crash-reports/delete',
+                      '/api/crash-reports/delete', '/api/sentry/events/protect',
                       '/api/navigation/search', '/api/navigation/action', '/api/navigation/phone-trip', '/api/navigation/offline',
                       '/api/navigation/model-maps',
                       '/api/drive-state/action', '/api/home/publish', '/api/home/request',
@@ -2875,6 +2904,25 @@ def make_server(*, port=8082, host='127.0.0.1', monitor=None, owner=None, crashe
         except (OSError, RuntimeError):
           if self.settings_session() == identity:
             self.json(503, {'error': 'Driving history could not be saved'})
+        else:
+          if self.settings_session() == identity:
+            self.json(200, result)
+          else:
+            self.json(401, {'error': 'Sign in to Galaxy'})
+      elif path == '/api/sentry/events/protect':
+        identity = self.settings_session()
+        if identity is None:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+          return
+        try:
+          with sentry_events_lock:
+            result = motion_events.protect(payload, lambda: self.settings_session() == identity)
+        except ValueError:
+          self.json(400, {'error': 'Invalid event or protection setting'})
+        except PermissionError:
+          self.json(401, {'error': 'Sign in to Galaxy'})
+        except SentryEventsUnavailable:
+          self.json(503, {'error': 'Protection could not be changed. Refresh and retry.'})
         else:
           if self.settings_session() == identity:
             self.json(200, result)

@@ -57,7 +57,7 @@ enter_bootloader_mode = 0x2001FFFC;
 fault_cookie = 0x20000000;
 
 _estack = 0x2001FFFC;    /* end of RAM */
-_app_start = 0x08004000;
+app_start = 0x08004000;
 
 /* Generate a link error if heap and stack don't fit into RAM */
 _Min_Heap_Size = 0x200;      /* required amount of heap  */

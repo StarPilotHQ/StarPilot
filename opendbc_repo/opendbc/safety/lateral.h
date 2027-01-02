@@ -75,23 +75,23 @@ bool steer_torque_cmd_checks(int desired_torque, int steer_req, const TorqueStee
 
     // *** torque rate limit check ***
     if (limits.type == TorqueDriverLimited) {
-      violation |= driver_limit_check(desired_torque, desired_torque_last, &torque_driver,
+      violation |= driver_limit_check(desired_torque, safety.desired_torque_last, &safety.torque_driver,
                                       max_torque, limits.max_rate_up, limits.max_rate_down,
                                       limits.driver_torque_allowance, limits.driver_torque_multiplier);
     } else {
-      violation |= dist_to_meas_check(desired_torque, desired_torque_last, &torque_meas,
+      violation |= dist_to_meas_check(desired_torque, safety.desired_torque_last, &safety.torque_meas,
                                       limits.max_rate_up, limits.max_rate_down, limits.max_torque_error);
     }
-    desired_torque_last = desired_torque;
+    safety.desired_torque_last = desired_torque;
 
     // *** torque real time rate limit check ***
-    violation |= rt_torque_rate_limit_check(desired_torque, rt_torque_last, limits.max_rt_delta);
+    violation |= rt_torque_rate_limit_check(desired_torque, safety.rt_torque_last, limits.max_rt_delta);
 
     // every RT_INTERVAL set the new limits
-    uint32_t ts_elapsed = safety_get_ts_elapsed(ts, ts_torque_check_last);
+    uint32_t ts_elapsed = safety_get_ts_elapsed(ts, safety.ts_torque_check_last);
     if (ts_elapsed > MAX_RT_INTERVAL) {
-      rt_torque_last = desired_torque;
-      ts_torque_check_last = ts;
+      safety.rt_torque_last = desired_torque;
+      safety.ts_torque_check_last = ts;
     }
   }
 
@@ -110,41 +110,41 @@ bool steer_torque_cmd_checks(int desired_torque, int steer_req, const TorqueStee
 
   } else {
     if (steer_req_mismatch) {
-      if (invalid_steer_req_count == 0) {
+      if (safety.invalid_steer_req_count == 0) {
         // disallow torque cut if not enough recent matching steer_req messages
-        if (valid_steer_req_count < limits.min_valid_request_frames) {
+        if (safety.valid_steer_req_count < limits.min_valid_request_frames) {
           violation = true;
         }
 
         // or we've cut torque too recently in time
-        uint32_t ts_elapsed = safety_get_ts_elapsed(ts, ts_steer_req_mismatch_last);
+        uint32_t ts_elapsed = safety_get_ts_elapsed(ts, safety.ts_steer_req_mismatch_last);
         if (ts_elapsed < limits.min_valid_request_rt_interval) {
           violation = true;
         }
       } else {
         // or we're cutting more frames consecutively than allowed
-        if (invalid_steer_req_count >= limits.max_invalid_request_frames) {
+        if (safety.invalid_steer_req_count >= limits.max_invalid_request_frames) {
           violation = true;
         }
       }
 
-      valid_steer_req_count = 0;
-      ts_steer_req_mismatch_last = ts;
-      invalid_steer_req_count = SAFETY_MIN(invalid_steer_req_count + 1, limits.max_invalid_request_frames);
+      safety.valid_steer_req_count = 0;
+      safety.ts_steer_req_mismatch_last = ts;
+      safety.invalid_steer_req_count = SAFETY_MIN(safety.invalid_steer_req_count + 1, limits.max_invalid_request_frames);
     } else {
-      valid_steer_req_count = SAFETY_MIN(valid_steer_req_count + 1, limits.min_valid_request_frames);
-      invalid_steer_req_count = 0;
+      safety.valid_steer_req_count = SAFETY_MIN(safety.valid_steer_req_count + 1, limits.min_valid_request_frames);
+      safety.invalid_steer_req_count = 0;
     }
   }
 
   // reset to 0 if either controls is not allowed or there's a violation
   if (violation || !lateral_controls_allowed()) {
-    valid_steer_req_count = 0;
-    invalid_steer_req_count = 0;
-    desired_torque_last = 0;
-    rt_torque_last = 0;
-    ts_torque_check_last = ts;
-    ts_steer_req_mismatch_last = ts;
+    safety.valid_steer_req_count = 0;
+    safety.invalid_steer_req_count = 0;
+    safety.desired_torque_last = 0;
+    safety.rt_torque_last = 0;
+    safety.ts_torque_check_last = ts;
+    safety.ts_steer_req_mismatch_last = ts;
   }
 
   return violation;
@@ -156,17 +156,17 @@ static bool rt_angle_rate_limit_check(AngleSteeringLimits limits) {
 
   // *** angle real time rate limit check ***
   int max_rt_msgs = ((float)limits.frequency * MAX_RT_INTERVAL / 1e6 * 1.2) + 1;  // 1.2x buffer
-  if ((int)rt_angle_msgs > max_rt_msgs) {
+  if ((int)safety.rt_angle_msgs > max_rt_msgs) {
     violation = true;
   }
 
-  rt_angle_msgs += 1U;
+  safety.rt_angle_msgs += 1U;
 
   // every RT_INTERVAL reset message counter
-  uint32_t ts_elapsed = safety_get_ts_elapsed(ts, ts_angle_check_last);
+  uint32_t ts_elapsed = safety_get_ts_elapsed(ts, safety.ts_angle_check_last);
   if (ts_elapsed >= MAX_RT_INTERVAL) {
-    rt_angle_msgs = 0;
-    ts_angle_check_last = ts;
+    safety.rt_angle_msgs = 0;
+    safety.ts_angle_check_last = ts;
   }
 
   return violation;
@@ -195,8 +195,8 @@ static bool rt_curvature_rate_limit_check(CurvatureSteeringLimits limits) {
 }
 
 static bool steer_angle_cmd_inactive_check(int desired_angle, int max_angle) {
-  const int max_inactive_angle = SAFETY_CLAMP(angle_meas.max, -max_angle, max_angle) + 1;
-  const int min_inactive_angle = SAFETY_CLAMP(angle_meas.min, -max_angle, max_angle) - 1;
+  const int max_inactive_angle = SAFETY_CLAMP(safety.angle_meas.max, -max_angle, max_angle) + 1;
+  const int min_inactive_angle = SAFETY_CLAMP(safety.angle_meas.min, -max_angle, max_angle) - 1;
   return safety_max_limit_check(desired_angle, max_inactive_angle, min_inactive_angle);
 }
 
@@ -215,13 +215,13 @@ bool steer_angle_cmd_checks(int desired_angle, bool steer_control_enabled, const
 
     // allow down limits at zero since small floats from openpilot will be rounded to 0
     // TODO: openpilot should be cognizant of this and not send small floats
-    int highest_desired_angle = desired_angle_last + ((desired_angle_last > 0) ? delta_angle_up : delta_angle_down);
-    int lowest_desired_angle = desired_angle_last - ((desired_angle_last >= 0) ? delta_angle_down : delta_angle_up);
+    int highest_desired_angle = safety.desired_angle_last + ((safety.desired_angle_last > 0) ? delta_angle_up : delta_angle_down);
+    int lowest_desired_angle = safety.desired_angle_last - ((safety.desired_angle_last >= 0) ? delta_angle_down : delta_angle_up);
 
     // check for violation;
     violation |= safety_max_limit_check(desired_angle, highest_desired_angle, lowest_desired_angle);
   }
-  desired_angle_last = desired_angle;
+  safety.desired_angle_last = desired_angle;
 
   // Angle should be close to current angle while not steering
   if (!steer_control_enabled) {
@@ -235,7 +235,7 @@ bool steer_angle_cmd_checks(int desired_angle, bool steer_control_enabled, const
 
   // reset to current angle if either controls is not allowed or there's a violation
   if (violation || !lateral_controls_allowed()) {
-    desired_angle_last = SAFETY_CLAMP(angle_meas.values[0], -limits.max_angle, limits.max_angle);
+    safety.desired_angle_last = SAFETY_CLAMP(safety.angle_meas.values[0], -limits.max_angle, limits.max_angle);
   }
 
   return violation;
@@ -373,8 +373,8 @@ bool steer_angle_cmd_checks_vm(int desired_angle, bool steer_control_enabled, co
     const int max_angle_delta_can = (max_angle_delta * limits.angle_deg_to_can) + 1.;
 
     // NOTE: symmetric up and down limits
-    const int highest_desired_angle = desired_angle_last + max_angle_delta_can;
-    const int lowest_desired_angle = desired_angle_last - max_angle_delta_can;
+    const int highest_desired_angle = safety.desired_angle_last + max_angle_delta_can;
+    const int lowest_desired_angle = safety.desired_angle_last - max_angle_delta_can;
 
     violation |= safety_max_limit_check(desired_angle, highest_desired_angle, lowest_desired_angle);
 
@@ -388,7 +388,7 @@ bool steer_angle_cmd_checks_vm(int desired_angle, bool steer_control_enabled, co
     // *** angle real time rate limit check ***
     violation |= rt_angle_rate_limit_check(limits);
   }
-  desired_angle_last = desired_angle;
+  safety.desired_angle_last = desired_angle;
 
   // Angle should either be 0 or same as current angle while not steering
   if (!steer_control_enabled) {
@@ -402,7 +402,7 @@ bool steer_angle_cmd_checks_vm(int desired_angle, bool steer_control_enabled, co
 
   // reset to current angle if either controls is not allowed or there's a violation
   if (violation || !lateral_controls_allowed()) {
-    desired_angle_last = SAFETY_CLAMP(angle_meas.values[0], -limits.max_angle, limits.max_angle);
+    safety.desired_angle_last = SAFETY_CLAMP(safety.angle_meas.values[0], -limits.max_angle, limits.max_angle);
   }
 
   return violation;

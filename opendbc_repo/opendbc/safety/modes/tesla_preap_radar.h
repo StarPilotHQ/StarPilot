@@ -125,7 +125,7 @@ static void tesla_preap_radar_put(CANPacket_t *msg, unsigned int offset, uint32_
 }
 
 static void tesla_preap_radar_emit(CANPacket_t *packet) {
-  if (tesla_preap_radar_enabled && !relay_malfunction && (tesla_preap_radar_ticket == NULL)) {
+  if (tesla_preap_radar_enabled && !safety.relay_malfunction && (tesla_preap_radar_ticket == NULL)) {
     can_set_checksum(packet);
     tesla_preap_radar_ticket = packet;
     can_send(packet, 1U, false);

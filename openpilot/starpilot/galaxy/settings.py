@@ -44,7 +44,8 @@ from openpilot.starpilot.speed_limits.vision_gate import diagnostic_choice_enabl
 from openpilot.starpilot.parked_evidence import ParkedEvidence, RESUME_SKEW_NS, fresh_offroad, host_parked
 from openpilot.starpilot.ui.pip_owner import EDITOR as PIP_EDITOR, FORMAT_PREFIX as PIP_FORMAT_PREFIX, RESET as PIP_RESET, PiPOwner, validated_editor_draft
 from openpilot.starpilot.ui.pip_preferences import read_pip
-from openpilot.starpilot.ui.sentry_owner import RESET as SENTRY_RESET, SentryOwner
+from openpilot.starpilot.sentry_mode.wifi import SavedNetworks
+from openpilot.starpilot.ui.sentry_owner import RESET as SENTRY_RESET, WIFI as SENTRY_WIFI, SentryOwner
 from openpilot.starpilot.ui.vasm_owner import ANNOTATION as VASM_ANNOTATION, RESET as VASM_RESET, VASMOwner, validated_annotation
 
 
@@ -584,8 +585,19 @@ def _question(row: FeatureRow, request: FeatureSettingsRequest) -> str:
     return "Reset camera and steering calibration? Automatic steering learning will be invalidated and the device will recalibrate on the next drive."
   if key == DRIVER_MONITORING_RESET:
     return "Clear saved driver monitoring wheel-side detection? Automatic detection will run again on the next drive."
+  if key == "sentry:cabin" and request.value == "On":
+    return "Record inside the car? While Enhanced Sentry is armed, cabin footage will be buffered and saved with events."
+  if key == "sentry:live" and request.value == "On":
+    return ("Enable Enhanced Sentry? The wide camera will record continuously while armed and check for people. " +
+            "This uses more battery. When storage fills, the oldest unprotected Sentry motion events are removed.")
+  if key.startswith(SENTRY_WIFI):
+    name = row.label.removeprefix("Pause on ")
+    return (f"Turn Sentry off while connected to {name}? Nothing is recorded and no motion or people alerts are sent there."
+            if request.value == "On" else f"Let Sentry run while connected to {name}?")
   if key.startswith("sentry:"):
     value = f"{request.value} {row.unit}".rstrip()
+    if row.step:
+      return f"Set {row.label.lower()} to {value}? Changing this restarts the 90-second arming delay."
     return (f"Save {row.label.lower()} as {value}? This is a saved choice; " +
             "development opt-in and fresh parked sensor evidence remain separate.")
   if key == PIP_RESET:
@@ -645,6 +657,7 @@ class SettingsGateway:
     self._plain = threading.local()  # see plain_settings
     self.intents: dict[str, _Intent] = {}
     self.restarts = PendingRestarts(params)
+    self.sentry_networks = SavedNetworks()
     self._alpha_off_recent, self._alpha_off_until = False, float("-inf")
     self._cache_lock = threading.RLock()
     self._read = (None, float("-inf"))
@@ -790,7 +803,7 @@ class SettingsGateway:
   def _sentry_owner(self, ctx: AuthorityContext, *, live: bool = False,
                     session_valid: Callable[[], bool] = lambda: True) -> SentryOwner:
     parked = self._same_vehicle_authority(ctx, live=live, session_valid=session_valid)
-    return SentryOwner(self.params, parked)
+    return SentryOwner(self.params, parked, networks=self.sentry_networks)
 
   def _vasm_owner(self, ctx: AuthorityContext, *, live: bool = False,
                   session_valid: Callable[[], bool] = lambda: True) -> VASMOwner:

@@ -65,7 +65,7 @@ def carnival_startup(cp, requested, recv=None):
     if carnival_stock_hold().exists():
       # OnroadCycleRequested splits the recording. The hold alone selects stock, even if the snapshot is missing.
       details = {}
-      if not sorento and (local_can or cp.carFingerprint == CAR.KIA_CARNIVAL_2025):
+      if local_can or cp.carFingerprint == CAR.KIA_CARNIVAL_2025:
         try:
           with carnival_stock_hold().open("rb") as f:
             snapshot = json.loads(f.read(512))
@@ -82,7 +82,9 @@ def carnival_startup(cp, requested, recv=None):
       return stock_copy(cp), False
     if (cp.carFingerprint == CAR.KIA_CARNIVAL_2025 or local_can) and recv is not None:
       stock = stock_copy(cp)
-      if not _carnival_parked(stock, recv, CarnivalLocalCan(require_rear=sorento) if local_can else None):
-        cloudlog.event(event, reason="park_or_local_can_unconfirmed" if local_can else "park_not_confirmed")
+      local = CarnivalLocalCan(require_rear=sorento, require_accessory=cp.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN) if local_can else None
+      if not _carnival_parked(stock, recv, local):
+        reason = "park_not_confirmed" if local is None else "hybrid_ready" if local.ready() else "park_or_local_can_unconfirmed"
+        cloudlog.event(event, reason=reason)
         return stock, False
   return cp, requested

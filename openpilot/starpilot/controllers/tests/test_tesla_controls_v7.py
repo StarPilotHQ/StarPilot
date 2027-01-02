@@ -223,6 +223,24 @@ def test_set_speed_to_adds_its_speed_in_the_device_units(rig):
   assert rig.feature.apply(request(metric, '110')) and rig.document()['bindings']['right_wheel_left']['value'] == 110.
 
 
+def test_module_shortcuts_are_available_only_on_assignable_wheel_inputs(rig, monkeypatch):
+  from openpilot.starpilot.favorites import zerog_shortcuts
+  from openpilot.starpilot.favorites.state import FavoriteAction
+  from openpilot.starpilot.galaxy.tesla_controls import GalaxyTeslaControls
+
+  key, label = 'zerog:' + 'b' * 64, 'Ping · Test'
+  monkeypatch.setattr(zerog_shortcuts, 'shortcuts', lambda: {key: FavoriteAction(key, label)})
+  assert rig.choose(LEFT, label)
+  assert rig.document()['bindings']['right_wheel_left']['key'] == key
+  galaxy = GalaxyTeslaControls(rig.feature.owner)
+  for row in galaxy.rows():
+    if label in row.choices:
+      assert row.key.startswith(PREFIX + 'right_wheel_')
+    if row.key == PREFIX + 'right_wheel_right':
+      assert label in row.choices and galaxy.apply(request(row, label))
+  assert rig.document()['bindings']['right_wheel_right']['key'] == key
+
+
 def test_saved_place_can_be_assigned_to_a_wheel_nudge_in_both_editors(rig, monkeypatch):
   from openpilot.starpilot.galaxy.tesla_controls import GalaxyTeslaControls
 

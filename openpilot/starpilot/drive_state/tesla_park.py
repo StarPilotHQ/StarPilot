@@ -101,7 +101,7 @@ class TeslaParkOffroad:
     try:
       from openpilot.starpilot.parked_vehicle import ParkedVehicleReader, MAX_AGE_NS
       if self.reader is None:
-        self.reader = ParkedVehicleReader(self.parked_cp)
+        self.reader = ParkedVehicleReader(self.parked_cp, monitor_park=True)
         self.deadline = now + 1_000_000_000
       self.reader.poll()
       sample = self.reader.sample

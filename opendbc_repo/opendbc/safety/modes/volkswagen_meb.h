@@ -26,8 +26,6 @@
 
 #include "opendbc/safety/modes/volkswagen_meb_aol.h"
 
-static bool volkswagen_meb_alt_crc = false;
-
 #define VOLKSWAGEN_MEB_COMMON_RX_CHECKS \
   {.msg = {{MSG_LH_EPS_03, 0, 8, 100U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
   {.msg = {{MSG_MOTOR_14, 0, 8, 10U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
@@ -65,7 +63,7 @@ static uint32_t volkswagen_meb_compute_crc(const CANPacket_t *msg) {
 static uint32_t volkswagen_meb_alt_crc_compute(const CANPacket_t *msg) {
   uint32_t ret = volkswagen_meb_compute_crc(msg);
   int len = 0;
-  if (volkswagen_meb_alt_crc) {
+  if (safety_setup.volkswagen_meb_alt_crc) {
     if (msg->addr == MSG_QFK_01) {
       len = 28;
     }
@@ -119,12 +117,12 @@ static safety_config volkswagen_meb_init(uint16_t param) {
 
   volkswagen_common_init();
   const uint16_t FLAG_VOLKSWAGEN_MEB_ALT_CRC = 2;
-  volkswagen_meb_alt_crc = GET_FLAG(param, FLAG_VOLKSWAGEN_MEB_ALT_CRC);
+  safety_setup.volkswagen_meb_alt_crc = GET_FLAG(param, FLAG_VOLKSWAGEN_MEB_ALT_CRC);
   volkswagen_meb_stock_acc = GET_FLAG(param, 4U);
   vw_meb_aol_reset();
   const bool aol_word = (param == 8U) || (param == 10U) || (param == 12U) || (param == 14U) ||
                         (param == 24U) || (param == 26U) || (param == 28U) || (param == 30U);
-  vw_meb_aol_enabled = ((unsigned int)alternative_experience == 32U) && aol_word;
+  vw_meb_aol_enabled = ((unsigned int)safety.alternative_experience == 32U) && aol_word;
   vw_meb_aol_alt_gear = GET_FLAG(param, 16U);
   if (vw_meb_aol_enabled) {
     static const AolSafetyPolicy policy = {
@@ -138,7 +136,7 @@ static safety_config volkswagen_meb_init(uint16_t param) {
   }
 
   safety_config ret;
-  if (volkswagen_meb_alt_crc) {
+  if (safety_setup.volkswagen_meb_alt_crc) {
     static const RxCheck volkswagen_meb_gen2_rx_checks[] = {
       VOLKSWAGEN_MEB_COMMON_RX_CHECKS
       {.msg = {{MSG_Motor_51, 0, 48, 50U, .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},
@@ -160,7 +158,7 @@ static safety_config volkswagen_meb_init(uint16_t param) {
     ret.tx_msgs_len = sizeof(VOLKSWAGEN_MEB_STOCK_TX_MSGS) / sizeof(CanMsg);
   }
   if ((((param & ~6U) != 0U) && !vw_meb_aol_enabled) ||
-      (((unsigned int)alternative_experience == 32U) && !vw_meb_aol_enabled)) {
+      (((unsigned int)safety.alternative_experience == 32U) && !vw_meb_aol_enabled)) {
     ret.tx_msgs = NULL;
     ret.tx_msgs_len = 0;
   }
@@ -174,7 +172,7 @@ static void volkswagen_meb_rx_hook(const CANPacket_t *msg) {
     uint32_t fr = msg->data[10] | (msg->data[11] << 8);
     uint32_t rl = msg->data[12] | (msg->data[13] << 8);
     uint32_t rr = msg->data[14] | (msg->data[15] << 8);
-    vehicle_moving = (fr | rr | rl | fl) != 0U;
+    safety.vehicle_moving = (fr | rr | rl | fl) != 0U;
     UPDATE_VEHICLE_SPEED((fr + rr + rl + fl) / 4.0 * 0.0075 * KPH_TO_MS);
   }
 
@@ -192,23 +190,23 @@ static void volkswagen_meb_rx_hook(const CANPacket_t *msg) {
   }
 
   if (msg_matches(msg, MSG_LH_EPS_03, 0U)) {
-    update_sample(&torque_driver, volkswagen_mlb_mqb_driver_input_torque(msg));
+    update_sample(&safety.torque_driver, volkswagen_mlb_mqb_driver_input_torque(msg));
   }
 
   if (msg_matches(msg, MSG_Motor_51, 0U)) {
     int acc_status = (msg->data[11] & 0x07U);
     bool cruise_engaged = (acc_status == 3) || (acc_status == 4) || (acc_status == 5);
-    acc_main_on = cruise_engaged || (acc_status == 2);
+    safety.acc_main_on = cruise_engaged || (acc_status == 2);
 
     if (volkswagen_meb_stock_acc) {
       pcm_cruise_check(cruise_engaged);
     }
-    if (!acc_main_on) {
-      controls_allowed = false;
+    if (!safety.acc_main_on) {
+      safety.controls_allowed = false;
     }
 
     int accel_pedal_value = ((msg->data[1] >> 4) & 0x0FU) | ((msg->data[2] & 0x1FU) << 4);
-    gas_pressed = accel_pedal_value > 0;
+    safety.gas_pressed = accel_pedal_value > 0;
   }
 
   if (msg_matches(msg, MSG_GRA_ACC_01, 0U)) {
@@ -218,24 +216,24 @@ static void volkswagen_meb_rx_hook(const CANPacket_t *msg) {
     bool set_button = GET_BIT(msg, 16U);
     bool resume_button = GET_BIT(msg, 19U);
     if (!volkswagen_meb_stock_acc &&
-        ((volkswagen_set_button_prev && !set_button) || (volkswagen_resume_button_prev && !resume_button))) {
-      if (acc_main_on) {
+        ((safety.volkswagen_set_button_prev && !set_button) || (safety.volkswagen_resume_button_prev && !resume_button))) {
+      if (safety.acc_main_on) {
         enter_controls();
       } else {
-        controls_allowed = false;
+        safety.controls_allowed = false;
       }
     }
-    volkswagen_set_button_prev = set_button;
-    volkswagen_resume_button_prev = resume_button;
+    safety.volkswagen_set_button_prev = set_button;
+    safety.volkswagen_resume_button_prev = resume_button;
 
     // Always exit controls on rising edge of Cancel
     if (GET_BIT(msg, 13U)) {
-      controls_allowed = false;
+      safety.controls_allowed = false;
     }
   }
 
   if (msg_matches(msg, MSG_MOTOR_14, 0U)) {
-    brake_pressed = GET_BIT(msg, 28U);
+    safety.brake_pressed = GET_BIT(msg, 28U);
   }
   vw_meb_aol_rx(msg);
 }
@@ -255,7 +253,7 @@ static bool volkswagen_meb_tx_hook(const CANPacket_t *msg) {
     // Signal: ACC_18.ACC_Sollbeschleunigung_02 (acceleration in m/s2, scale 0.005, offset -7.22)
     int desired_accel = ((((msg->data[4] & 0x7U) << 8) | msg->data[3]) * 5U) - 7220U;
     // MEB inactive accel is 3.01, but we also need to send 0.0 for gas override
-    const bool current_long_allowed = vw_meb_aol_enabled ? longitudinal_controls_allowed() : controls_allowed;
+    const bool current_long_allowed = vw_meb_aol_enabled ? longitudinal_controls_allowed() : safety.controls_allowed;
     bool accel_override = current_long_allowed && (desired_accel == 0);
     if (!accel_override && longitudinal_accel_checks(desired_accel, VOLKSWAGEN_MEB_LONG_LIMITS)) {
       tx = false;
@@ -319,7 +317,7 @@ static bool volkswagen_meb_tx_hook(const CANPacket_t *msg) {
     }
   }
 
-  if ((msg->addr == MSG_GRA_ACC_01) && !controls_allowed && ((msg->data[2] & 0x9U) != 0U)) {
+  if ((msg->addr == MSG_GRA_ACC_01) && !safety.controls_allowed && ((msg->data[2] & 0x9U) != 0U)) {
     tx = false;
   }
   return tx;

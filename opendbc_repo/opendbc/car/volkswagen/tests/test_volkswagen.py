@@ -442,9 +442,12 @@ class TestMqbEpsForwarding(unittest.TestCase):
     control = structs.CarControl(latActive=True)
     control.actuators.torque = .05
 
+    ci.update([(900_000_000, [])])
+
     def hud(ms, camera, echo, alert="none", radar=7):
       now = ms * 1_000_000
-      packets = [packer.make_can_msg("ACC_06", offset + 2, {"ACC_Status_ACC": radar})]
+      packets = [packer.make_can_msg("ACC_06", offset + 2, {"ACC_Status_ACC": radar}),
+                 packer.make_can_msg("TSK_06", offset, {"TSK_Status": 2})]
       for bus, text in ((offset + 2, camera), (offset + 128, echo)):
         if text is not None:
           packets.append(packer.make_can_msg("LDW_02", bus, {"LDW_Texte": text}))
@@ -475,7 +478,9 @@ class TestMqbEpsForwarding(unittest.TestCase):
           cp.safetyConfigs[-1].safetyParam |= 8
           cp.alternativeExperience = 32
         state = CarState(cp)
-        state.out = state.update(state.get_can_parsers(cp)).as_reader()
+        cs = state.update(state.get_can_parsers(cp))
+        cs.cruiseState.available = True
+        state.out = cs.as_reader()
         control = structs.CarControl()
         hud_frames = []
         for frame in range(51):
@@ -506,6 +511,7 @@ class TestMqbEpsForwarding(unittest.TestCase):
           for active, torque, fault in ((False, 0., False), (True, 0., False), (True, .3, False),
                                         (True, .3, True), (False, 0., False)):
             cs = state.out.as_builder()
+            cs.cruiseState.available = True
             cs.accFaulted = fault
             state.out = cs.as_reader()
             control = structs.CarControl(latActive=active)

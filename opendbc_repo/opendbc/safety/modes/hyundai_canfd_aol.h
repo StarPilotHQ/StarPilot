@@ -10,9 +10,6 @@ static inline bool hyundai_canfd_stock_slc_param(uint16_t param) {
 // Bit 11 selects the shared axis lease only for these ordinary torque layouts.
 // Angle model selectors and the separate Ioniq 6 actuator profile stay separate.
 static inline bool hyundai_canfd_stock_torque_aol_param(uint16_t param) {
-  if (param == 0x08B0U) {  // MES petrol Sorento, stock SCC, alternate LKA and buttons
-    return true;
-  }
   const uint16_t normalized = hyundai_canfd_stock_slc_param(param) ? (param ^ 0x1000U) : param;
   const uint16_t base = normalized & (uint16_t)~0x0800U;
   const uint16_t gas = base & 3U;
@@ -22,9 +19,9 @@ static inline bool hyundai_canfd_stock_torque_aol_param(uint16_t param) {
   const bool standard = (topology == 0U) || (topology == 8U) || (topology == 16U) || (topology == 144U);
   const bool alternate = (topology == 32U) || (topology == 40U) ||
                          (carnival && ((topology == 48U) || (topology == 176U)));
-  return ((normalized & 0x0800U) != 0U) && ((base & (uint16_t)~0x24BBU) == 0U) && (gas != 3U) &&
+  return (param == 0x08B0U) || (((normalized & 0x0800U) != 0U) && ((base & (uint16_t)~0x24BBU) == 0U) && (gas != 3U) &&
          (standard || alternate) && (!ccnc || ((topology == 8U) || (topology == 40U))) &&
-         (!carnival || (alternate && (gas != 1U)));
+         (!carnival || (alternate && (gas != 1U))));
 }
 
 #if defined(ALLOW_DEBUG) || defined(__cplusplus)

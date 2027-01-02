@@ -6,8 +6,9 @@ from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_CTRL
 from openpilot.starpilot.lateral.model_turn_assist import (
   CURVATURE_HOLD_CONFIRM_MIN, CURVATURE_HOLD_HARD_SPEED, CURVATURE_HOLD_RELEASE_SPEED, CURVATURE_HOLD_SWEPT_EXIT,
-  _plan_circle_curvature, _plan_dual_probe, _plan_positions_are_finite, get_plan_reach,
+  TURN_LEAD_MODEL_OPPOSE, _plan_circle_curvature, _plan_dual_probe, _plan_positions_are_finite, get_plan_reach,
 )
+from openpilot.starpilot.lateral.signal_turn import rolling_path_speed
 
 CRAWL_SPEED = 2 * CV.MPH_TO_MS
 
@@ -32,6 +33,7 @@ class TurnUnlock:
     self.resume_demand = 0.
     self.resume_frame = None
     self.resume_count = 0
+    self.initiating = False
     self.departure = False
     self.departure_demand = 0.
 
@@ -153,23 +155,45 @@ class TurnUnlock:
     # Remember the slowdown, never a steering angle or a previous path.
     prior, count = self.resume_demand, self.resume_count
     self.resume_demand = self.resume_count = 0
+    continuing, self.initiating = self.initiating, False
     demand = requested * self.direction
+    # A rolling approach can miss the crawl latch. Start only on a matching
+    # model request, then use the same neutral band as the turn lead.
+    onset = (self.slow_turn and not self.unlocked and not self.driver_initiated and
+             1.5 < cs.vEgo < 3. and -TURN_LEAD_MODEL_OPPOSE < demand < .017 and (demand > 0. or continuing and prior > 0.))
     if (not admitted or not (self.slow_turn or self.measured_turn) or self.ended or cs.standstill or cs.steeringDisengage or
         not .5 < cs.vEgo < CURVATURE_HOLD_RELEASE_SPEED or not math.isfinite(cs.aEgo) or cs.aEgo <= 0. or
-        model.meta.laneChangeState != log.LaneChangeState.off or not .017 <= demand < .06 or
+        model.meta.laneChangeState != log.LaneChangeState.off or not (onset or .017 <= demand < .06) or
         not _plan_positions_are_finite(model) or get_plan_reach(model) < 7.):
       return requested
     support = _plan_dual_probe(model, 4., 7.) * self.direction
     confidence = self.turn_confidence(model)
     paused = self.slow_turn and support >= .07 and confidence >= 1.8
     rolling = self.measured_turn and support >= max(.05, 2. * demand) and confidence >= 2.4
-    if not math.isfinite(support) or support <= demand or not (paused or rolling):
+    if onset:
+      turn = log.Desire.turnRight if self.direction > 0 else log.Desire.turnLeft
+      state = getattr(model.meta, "desireState", ())
+      if (len(state) != 8 or not .9 <= state[turn] <= 1. or confidence < 1.8 or cs.steeringPressed or cs.brakePressed or
+          model.action.shouldStop or model.frameAge > 1 or rolling_path_speed(model, self.direction) <= 3.):
+        return requested
+      support = min(support, _plan_dual_probe(model, 1.5, 3.) * self.direction)
+      if not math.isfinite(support) or support < .006 or support <= demand:
+        return requested
+      self.initiating = True
+    elif not math.isfinite(support) or support <= demand or not (paused or rolling):
       return requested
+    if continuing != onset or (onset and model.frameId not in (self.resume_frame, (self.resume_frame or 0) + 1)):
+      count = prior = 0
     self.resume_count = count + int(model.frameId != self.resume_frame)
     self.resume_frame = model.frameId
     if self.resume_count < 3:
       return requested
 
+    if onset:
+      # Bound the correction by both arcs, the existing ramp and the low-speed handoff.
+      cap = .006 * min(1., (3. - cs.vEgo) * 2.)
+      self.resume_demand = max(demand, min((prior or demand) + .025 * DT_CTRL, support * .5, demand + cap))
+      return self.direction * self.resume_demand
     self.resume_demand = self.ramp(demand, prior, support, CURVATURE_HOLD_RELEASE_SPEED - cs.vEgo, .06)
     return self.direction * self.resume_demand
 

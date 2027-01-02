@@ -13,6 +13,10 @@ from opendbc.car.structs import CarState
 from opendbc.car.interfaces import CarControllerBase
 
 
+# Zero-torque time after a bad CRUISE_BUTTONS checksum. Covers three 10 Hz pandaStates reports.
+BUTTON_FAULT_HOLD_TIME = 0.3  # s
+
+
 class CarController(CarControllerBase):
   def __init__(self, dbc_names, CP):
     super().__init__(dbc_names, CP)
@@ -22,6 +26,8 @@ class CarController(CarControllerBase):
     self.last_lkas_falling_edge = 0
     self.lkas_control_bit_prev = False
     self.last_button_frame = 0
+    self.button_checksum_fail_nanos = 0
+    self.steer_hold_until_frame = 0
     self.pacifica_eco = PacificaHybridEcoPacer(pacifica_hybrid_eco_mph(CP))
     self.jeep_hold_replay = "REPLAY" in os.environ
     self.jeep_decel = -2.0
@@ -93,6 +99,14 @@ class CarController(CarControllerBase):
                                                      self.hud_count, CS.lkas_car_model, CS.auto_high_beam))
         self.hud_count += 1
 
+    # With ACC off, the panda revokes AOL lateral permission on a bad CRUISE_BUTTONS checksum, and we
+    # only learn that from the next pandaStates. Blocked torque commands never reach the EPS, which
+    # then faults. Zero-torque commands are always allowed, so send those, then ramp up with the panda.
+    if CS.button_checksum_fail_nanos != self.button_checksum_fail_nanos:
+      self.button_checksum_fail_nanos = CS.button_checksum_fail_nanos
+      if aol_qualified(self.CP, marked_only=True) and not CS.out.cruiseState.enabled:
+        self.steer_hold_until_frame = self.frame + int(BUTTON_FAULT_HOLD_TIME / DT_CTRL)
+
     # steering
     if self.frame % self.params.STEER_STEP == 0:
 
@@ -124,6 +138,7 @@ class CarController(CarControllerBase):
       if not lkas_control_bit and self.lkas_control_bit_prev:
         self.last_lkas_falling_edge = self.frame
       self.lkas_control_bit_prev = lkas_control_bit
+      CS.lkas_control_bit = lkas_control_bit
 
       # steer torque
       new_torque = int(round(CC.actuators.torque * self.params.STEER_MAX))
@@ -131,7 +146,7 @@ class CarController(CarControllerBase):
         _projection.input(new_torque, self.params.STEER_MAX, self.apply_torque_last, CS.out.steeringTorqueEps, self.params, limiter='measured')
       apply_torque = apply_meas_steer_torque_limits(new_torque, self.apply_torque_last, CS.out.steeringTorqueEps, self.params)
       lkas_control_bit_cmd = lkas_control_bit
-      if not lkas_active or not lkas_control_bit:
+      if not lkas_active or not lkas_control_bit or self.frame < self.steer_hold_until_frame:
         if self.CP.carFingerprint in CUSW_CARS and self.apply_torque_last != 0:
           # CUSW faults if torque is slammed to zero, ramp down at MAX_RATE_DOWN
           if self.apply_torque_last > 0:

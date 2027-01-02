@@ -66,7 +66,7 @@ from openpilot.starpilot.models.startup import report_load_timeout, wait_for_che
 from openpilot.starpilot.models.recovery import STARTUP_FALLBACK_EXIT
 from openpilot.starpilot.navigation.nav_model_feed import ModelFeed
 from openpilot.starpilot.navigation.intent import TurnIntent, matching_turn_signal, oncoming_side, route_turn_signal
-from openpilot.starpilot.navigation.lane_change import select_desire
+from openpilot.starpilot.navigation.lane_change import divided_road, marked_lane, select_desire
 from openpilot.starpilot.lateral.signal_turn import forecast_turn, slowing_signal
 from openpilot.starpilot.navigation.signal_stop_ahead import StopAhead
 from openpilot.starpilot.navigation.signal_turn_side import SideTurn
@@ -585,7 +585,7 @@ def main(demo=False):
   personality_services = ["selfdriveState", "slcState"] if any(
     getattr(running, "personality_inputs", ()) for running in (model, small_model)) else []
   sm = SubMaster(["deviceState", "carState", "narrowRoadCameraState", "extrinsicsCalibration", "driverMonitoringState",
-                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan",
+                  "carControl", "controlsState", "lateralDelay", "starpilotNavigation", "longitudinalPlan", "mapdOut",
                   *dict.fromkeys(road_context_services + personality_services)])
 
   publish_state = PublishState()
@@ -614,6 +614,7 @@ def main(demo=False):
   creep_departure = False
 
   lane_preferences = LiveLaneChangePolicy(params, now_ns=time.monotonic_ns())
+  width_reported = False
   saved_lane_policy = lane_preferences.applied
   from opendbc.car.hyundai.values import niro_hda2_alpha_disables_bsm
   lane_change_available = not niro_hda2_alpha_disables_bsm(CP)
@@ -853,12 +854,16 @@ def main(demo=False):
           lane_clock_guard.ready(sm, mono_now_ns, boot_now_ns, clock_skew_ns)):
         evidence = auto_evidence(sm, modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m,
                                  now_mono_ns=mono_now_ns, now_boot_ns=boot_now_ns,
-                                 model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable)
+                                 model_valid=bool(modelv2_send.valid), vehicle_capable=auto_vehicle_capable,
+                                 tracking=DH.tracking_time > 0. and DH.marking_gap < .15)
       turn_ahead = forecast_turn(modelv2_send.modelV2, direction)
       if turn_ahead:
         evidence = LaneEvidence.UNAVAILABLE
       oncoming = oncoming_side(is_rhd)
-      if (evidence != LaneEvidence.UNAVAILABLE and direction == oncoming and slowing_signal(car_state)):
+      # Deceleration alone does not imply a turn on a confirmed one-way multilane road.
+      if (evidence != LaneEvidence.UNAVAILABLE and direction == oncoming and slowing_signal(car_state) and
+          (car_state.brakePressed or not divided_road(sm, boot_now_ns) or
+           not marked_lane(modelv2_send.modelV2, direction, runtime_lane_policy.minimum_lane_width_m))):
         evidence = LaneEvidence.UNAVAILABLE
       signal_turn = navigation_turn.signal_model.observe(
         sm, modelv2_send.modelV2, model_ns=int(modelv2_send.logMonoTime), now_ns=mono_now_ns, now_boot_ns=boot_now_ns,
@@ -869,6 +874,7 @@ def main(demo=False):
       # A keep-side hint gives way to the driver's own lane change; a routed turn does not.
       following_route = navigation_turn.route_desire in (log.Desire.turnLeft, log.Desire.turnRight)
       DH.update(car_state, lane_change_available and sm['carControl'].latActive, lane_change_prob,
+                model=modelv2_send.modelV2 if modelv2_send.valid else None,
                 now_ns=mono_now_ns,
                 auto_evidence=evidence == LaneEvidence.AVAILABLE, width_dip=evidence == LaneEvidence.WIDTH_DIP,
                 tracking_lane=evidence == LaneEvidence.TRACKING, marking_dip=evidence == LaneEvidence.MARKING_DIP,
@@ -878,6 +884,12 @@ def main(demo=False):
                 route_turn=not following_route and matching_turn_signal(sm, mono_now_ns, supported=navigation_turn.automatic_turn_enabled),
                 turn_signal=experimental_nav and route_turn_signal(sm, mono_now_ns, oncoming=oncoming,
                                               model_guided=nav_inputs is not None and nav_inputs.map_given))
+      if (DH.lane_change_state == log.LaneChangeState.preLaneChange and DH.auto_status == "laneUnavailable" and
+          evidence == LaneEvidence.WIDTH_DIP and not width_reported):
+        cloudlog.event("laneChangeBelowMinimum", frameId=int(modelv2_send.modelV2.frameId), direction=direction)
+        width_reported = True
+      if not direction:
+        width_reported = False
       modelv2_send.modelV2.meta.laneChangeState = DH.lane_change_state
       modelv2_send.modelV2.meta.laneChangeDirection = DH.lane_change_direction
 

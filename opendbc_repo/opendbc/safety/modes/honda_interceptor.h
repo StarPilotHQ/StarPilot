@@ -30,9 +30,9 @@ static void honda_interceptor_rx(const CANPacket_t *msg) {
     honda_interceptor_sensor_seen = true;
     honda_interceptor_sensor_valid = (msg->data[4] >> 4U) == 0U;
     honda_interceptor_sensor_us = microsecond_timer_get();
-    gas_pressed = !honda_interceptor_sensor_valid || (((first + second) / 2U) > 492U);
+    safety.gas_pressed = !honda_interceptor_sensor_valid || (((first + second) / 2U) > 492U);
     if (!honda_interceptor_sensor_valid) {
-      controls_allowed = false;
+      safety.controls_allowed = false;
     }
   }
 }
@@ -50,8 +50,8 @@ static bool honda_interceptor_tx(const CANPacket_t *msg) {
                         (second >= ((2U * first) - 1U)) && (second <= ((2U * first) + 1U));
     const bool sensor_current = honda_interceptor_sensor_seen && honda_interceptor_sensor_valid &&
       (safety_get_ts_elapsed(microsecond_timer_get(), honda_interceptor_sensor_us) <= 200000U);
-    allowed = envelope && tracks && sensor_current && !safety_rx_checks_invalid && !relay_malfunction &&
-              get_longitudinal_allowed() && !brake_pressed_prev;
+    allowed = envelope && tracks && sensor_current && !safety.safety_rx_checks_invalid && !safety.relay_malfunction &&
+              get_longitudinal_allowed() && !safety.brake_pressed_prev;
   }
   return allowed;
 }

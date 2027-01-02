@@ -45,7 +45,7 @@ def main():
           child = subprocess.Popen(['sudo', '-n', 'systemd-run', '--quiet', '--pipe', '--wait', '--collect',
                                     '--unit=starpilot-companion-uplink', '--property=TimeoutStopSec=8',
                                     '--property=KillMode=control-group', '--working-directory=' + str(BASEDIR),
-                                    sys.executable, '-u', '-m', 'openpilot.starpilot.galaxy.companion_uplink_worker'],
+                                    sys.executable, '-B', '-u', '-m', 'openpilot.starpilot.galaxy.companion_uplink_worker'],
                                    cwd=BASEDIR, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, bufsize=0)
         if child is not None:
           stdin = child.stdin

@@ -42,10 +42,10 @@ static void gwm_aol_reset(void) {
 // on top of them. Same shape as nissan.
 static uint8_t gwm_aol_request_mask(void) {
   const bool request_fresh =
-    safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US;
+    safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US;
   uint8_t request = 0U;
-  if (heartbeat_engaged && aol_rx_healthy() && !safety_rx_checks_invalid && !relay_malfunction && request_fresh) {
-    request = aol_host_axis_mask;
+  if (safety.heartbeat_engaged && aol_rx_healthy() && !safety.safety_rx_checks_invalid && !safety.relay_malfunction && request_fresh) {
+    request = safety.aol_host_axis_mask;
   }
   return request;
 }
@@ -55,12 +55,12 @@ static uint8_t gwm_aol_permission(void) {
   const bool stalk_fresh = gwm_aol_stalk_seen &&
     (safety_get_ts_elapsed(microsecond_timer_get(), gwm_aol_stalk_ts) <= GWM_AOL_STALK_TIMEOUT_US);
   uint8_t permission = 0U;
-  if (stalk_fresh && acc_main_on) {
+  if (stalk_fresh && safety.acc_main_on) {
     // Lateral tracks the stalk latch, which survives a brake press.
     permission = request & 1U;
     // Longitudinal keeps the ordinary engagement requirement; this policy adds
     // no longitudinal authority and no GWM longitudinal CAN messages.
-    if (controls_allowed && !brake_pressed && !gas_pressed) {
+    if (safety.controls_allowed && !safety.brake_pressed && !safety.gas_pressed) {
       permission |= request & 2U;
     }
   }

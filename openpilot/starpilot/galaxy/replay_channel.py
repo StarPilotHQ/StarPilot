@@ -1,4 +1,4 @@
-"""Replay and footage video for viewers away from the comma, over a WebRTC data channel instead of the Galaxy tunnel."""
+"""Replay, footage and Sentry video for viewers away from the comma, over a WebRTC data channel instead of the Galaxy tunnel."""
 
 import json
 import os
@@ -12,6 +12,7 @@ from openpilot.starpilot.galaxy.live_camera import MAX_SDP, SDP, STUN, LiveRejec
 from openpilot.starpilot.galaxy.recording_media import (CAMERA_SOURCES, RecordingMediaBusy, RecordingMediaChanged, RecordingMediaMissing,
                                                         RecordingMediaUnavailable, RecordingMediaUnsupported)
 from openpilot.starpilot.galaxy.replay_http import ReplayHTTPError, media_args
+from openpilot.starpilot.galaxy.sentry_events import ID as EVENT_ID, SentryEventsUnavailable
 
 LABEL = 'replay'
 CHUNK = 64 * 1024
@@ -91,9 +92,9 @@ class ReplayPeer:
       request_id = request.get('id')
       if type(request_id) is not int or not 0 <= request_id < 2**31:
         raise ValueError('Invalid replay request')
-      if request.get('type') == 'footage':
+      if request.get('type') in ('footage', 'sentry'):
         self.last_request = self.channels.clock()
-        self.serve_footage(request_id, request)
+        (self.serve_footage if request['type'] == 'footage' else self.serve_sentry)(request_id, request)
         return
       args = media_args({key: value for key, value in request.items() if key != 'id'})
     except ValueError:
@@ -138,6 +139,25 @@ class ReplayPeer:
       status, message = next(((status, message) for kind, status, message in FOOTAGE_ERRORS if isinstance(error, kind)), FOOTAGE_ERRORS[-1][1:])
       self.reply(request_id, status=status, error=message)
       return
+    self.send_file(request_id, lease, offset)
+
+  def serve_sentry(self, request_id, request):
+    event, camera, offset = request.get('event'), request.get('camera'), request.get('offset')
+    if set(request) != {'id', 'type', 'event', 'camera', 'offset'} or type(event) is not str or not EVENT_ID.fullmatch(event) or \
+       camera not in ('wide', 'cabin') or type(offset) is not int or not 0 <= offset < 2**31 or self.channels.sentry is None:
+      raise ValueError('Invalid Sentry request')
+    if not self.current():
+      self.reply(request_id, status=401, error='Sign in to Galaxy')
+      return
+    try:
+      lease = self.channels.sentry(event, camera)
+    except SentryEventsUnavailable:
+      self.reply(request_id, status=404, error='This clip is no longer saved.')
+      return
+    self.send_file(request_id, lease, offset)
+
+  def send_file(self, request_id, lease, offset):
+    """One batch of a saved video, up to FOOTAGE_BATCH bytes from offset."""
     try:
       if offset >= lease.size:
         self.reply(request_id, status=416, error='Footage offset is past the end')
@@ -204,8 +224,8 @@ class ReplayPeer:
 
 
 class ReplayChannels:
-  def __init__(self, replay, root=None, *, footage=None, connect=None, clock=time.monotonic):
-    self.replay, self.root, self.footage, self.clock = replay, root, footage, clock
+  def __init__(self, replay, root=None, *, footage=None, sentry=None, connect=None, clock=time.monotonic):
+    self.replay, self.root, self.footage, self.sentry, self.clock = replay, root, footage, sentry, clock
     self._connect = connect
     self.lock = threading.Lock()
     self.peers = []

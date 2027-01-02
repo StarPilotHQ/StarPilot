@@ -258,3 +258,95 @@ def test_saved_preview_only_allows_independently_confirmed_signal(case, change):
   assert select(owner, sm) == (log.Desire.none if change else log.Desire.turnLeft)
   assert owner.route_desire == log.Desire.none and not owner.lane_request
   assert select(owner, sm, model_stop=True) == log.Desire.none
+
+
+@pytest.mark.parametrize('side', [-1, 1])
+@pytest.mark.parametrize('block', [None, 'brake', 'blind', 'override', 'lane', 'stop', 'weak', 'flat', 'stale', 'marked', 'already', 'slowing'])
+def test_idle_turn_hint_needs_fresh_matching_opening(case, side, block, monkeypatch):
+  from openpilot.starpilot.lateral.tests.test_signal_turn import frame
+  params, cp, _ = case
+  params.put_bool('NavAutoDrive', True, block=True)
+  owner = TurnIntent(params, cp)
+  sm, now, model = frame(0, side)
+  owner.guidance.sample(now - 1)
+  car = sm['carState']
+  car.vEgo = 4.
+  car.brakePressed = block == 'brake'
+  car.steeringPressed = block == 'override'
+  car.leftBlindspot = car.rightBlindspot = block == 'blind'
+  sm['longitudinalPlan'].speeds = [3. if block == 'slowing' else 6.]
+  service = 'starpilotNavigation'
+  sm[service] = NS(navigation=NS(version=2, status='noDestination', controlValid=False,
+                                startedMonoTime=sm['deviceState'].startedMonoTime, frameMonoTime=now))
+  sm.valid[service] = sm.alive[service] = True
+  sm.logMonoTime[service] = now
+  model.velocity.x = [4.] * 33
+  model.init('roadEdges', 2)
+  model.roadEdges[int(side > 0)].y = [side * (2. + (0. if block == 'flat' else i / 10.)) for i in range(33)]
+  model.laneLineProbs = [.9 if block == 'marked' else 0.] * 4
+  model.meta.desireState = [0.] * 8
+  turn = log.Desire.turnRight if side > 0 else log.Desire.turnLeft
+  if block == 'already':
+    model.meta.desireState[int(turn)] = 1.
+  if block == 'weak':
+    model.meta.desirePrediction = [1., 0., 0., 0., 0., 0., 0., 0.] * 4
+  boot = model.timestampEof
+  monkeypatch.setattr('openpilot.starpilot.lateral.signal_turn.boottime_ns', lambda: boot + (200_000_000 if block == 'stale' else 0))
+  assert not owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=boot, valid=True, enabled=True)
+  result = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False, side_turn=True,
+                        stop_ahead=block == 'stop', waiting_for_lane=block == 'lane')
+  assert result == (turn if block is None else log.Desire.none)
+
+
+@pytest.mark.parametrize('direction', [-1, 1])
+@pytest.mark.parametrize('fork', [False, True])
+@pytest.mark.parametrize('gate', [None, 'off', 'edge', 'straight', 'opposite', 'lane', 'stop', 'brake', 'override', 'blind', 'stale', 'crawl', 'gap',
+                                  'slow_exit', 'closed', 'marked'])
+def test_stalk_guides_a_confirmed_bend_before_model_decision(case, direction, gate, fork, monkeypatch):
+  from openpilot.starpilot.lateral.tests.test_signal_turn import frame
+  params, cp, _ = case
+  if gate == 'off':
+    params.put_bool(TURN_KEY, False, block=True)
+  if fork:
+    params.put_bool('NavAutoDrive', True, block=True)
+  owner = TurnIntent(params, cp)
+  owner.guidance.sample(1)
+  turn = log.Desire.turnLeft if direction < 0 else log.Desire.turnRight
+  for tick in range(3):
+    sm, now, model = frame(tick, direction)
+    car = sm['carState']
+    car.vEgo, car.aEgo = 2., .6
+    car.brakePressed, car.steeringPressed = gate == 'brake', gate == 'override'
+    car.leftBlindspot = car.rightBlindspot = gate == 'blind'
+    sm['longitudinalPlan'].speeds = [2., .1 if gate == 'crawl' else 8.]
+    model.position.x = [i * .4 for i in range(33)]
+    model.position.y = [direction * (.0 if gate == 'straight' else .002) * i ** 2 for i in range(33)]
+    model.velocity.x = [2. + .2 * i for i in range(33)]
+    model.laneLineProbs = [0.] * 4
+    model.init('roadEdges', 2)[int(direction > 0)].y = [direction * (3. + (0. if gate == 'edge' else .1 * i)) for i in range(33)]
+    left = (direction < 0) != (gate == 'opposite')
+    model.meta.desirePrediction = [.3, .45 if left else .25, .25 if left else .45, 0., 0., 0., 0., 0.] * 4
+    if fork or gate in ('slow_exit', 'closed', 'marked'):
+      service = 'starpilotNavigation'
+      sm[service] = NS(navigation=NS(version=2, status='noDestination', controlValid=False,
+                                    startedMonoTime=sm['deviceState'].startedMonoTime, frameMonoTime=now))
+      sm.valid[service] = sm.alive[service] = True
+      sm.logMonoTime[service] = now
+      model.roadEdges[int(direction < 0)].y = [-direction * (3. + .1 * i) for i in range(33)]
+      # The model prefers the other exit, but both are plausible and the path bends toward the signal.
+      other = .65 if gate == 'opposite' else .5
+      left_prob, right_prob = (.25, other) if direction < 0 else (other, .25)
+      model.meta.desirePrediction = [.75 - other, left_prob, right_prob, 0., 0., 0., 0., 0.] * 4
+      model.velocity.x = [4. if tick < 2 or gate == 'slow_exit' else 6.] * 33
+      if gate == 'closed':
+        model.roadEdges[int(direction < 0)].y = [-direction * 3.] * 33
+      if gate == 'marked':
+        model.laneLineProbs = [.9] * 4
+    boot = model.timestampEof
+    assert not owner.signal_model.observe(sm, model, model_ns=now, now_ns=now, now_boot_ns=boot,
+                                          valid=not (gate == 'gap' and tick == 1), enabled=True)
+    monkeypatch.setattr('openpilot.starpilot.lateral.signal_turn.boottime_ns', lambda boot=boot: boot + (200_000_000 if gate == 'stale' else 0))
+    assert not owner.signal_model.current(sm, now)
+    result = owner.select(sm, now, log.Desire.none, supported=True, model_stop=False,
+                          stop_ahead=gate == 'stop', waiting_for_lane=gate == 'lane')
+    assert result == (turn if tick == 2 and gate is None else log.Desire.none)

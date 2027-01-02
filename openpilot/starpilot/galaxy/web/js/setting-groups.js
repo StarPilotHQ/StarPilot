@@ -1,8 +1,20 @@
 // How Galaxy arranges a page's saved settings. Rows, values and availability still come from the device.
-// A terse card explains its rows once, in its description.
+// A terse card explains its rows once, in its description. A card with `unless` gives its rows to a later card at that saved value.
 const card = (key, title, icon, ids, extra = {}) => ({ key: "group:" + key, title, icon, ids, ...extra })
 
 const CARDS = {
+  sentry: [
+    card("monitor", "Parked monitoring", "bi-shield-lock", ["sentry:enabled", "sentry:reset"], { terse: true }),
+    card("motion", "Motion sensitivity", "bi-sliders", ["sentry:sensitivity", "sentry:warning"],
+      { collapsed: true, unless: ["sentry:live", "On"] }),
+    card("pauses", "Cooldown & Wi-Fi", "bi-pause-circle", ["sentry:cooldown", "sentry:wifi:*"], { collapsed: true }),
+    card("enhanced", "Enhanced Sentry", "bi-camera-video", ["sentry:live"],
+      { terse: true, desc: "Buffers video and checks for people while parked. Uses more battery." }),
+    card("people", "People", "bi-person", ["sentry:approach", "sentry:linger", "sentry:person_score", "sentry:growth", "sentry:duration"], { collapsed: true }),
+    card("vehicles", "Vehicles", "bi-car-front", ["sentry:vehicle", "sentry:vehicle_score", "sentry:vehicle_growth"], { collapsed: true }),
+    card("movement", "Movement", "bi-activity", ["sentry:sensitivity", "sentry:warning", "sentry:impact", "sentry:threshold"], { collapsed: true }),
+    card("recording", "Cameras & recording", "bi-camera-video", ["sentry:cabin", "sentry:obstruction", "sentry:obstruction_delay"], { collapsed: true }),
+  ],
   display: [
     card("brightness", "Brightness & Timeouts", "bi-brightness-high", ["StarPilotDisplayPreferencesEnabled", "ScreenBrightness",
       "ScreenBrightnessOnroad", "ScreenTimeout", "ScreenTimeoutOnroad"]),
@@ -34,7 +46,7 @@ const CARDS = {
     card("volumes", "Alert Volumes", "bi-volume-up", ["WarningImmediateVolume", "WarningSoftVolume", "RefuseVolume", "PromptDistractedVolume",
       "PromptVolume", "AolEngageVolume", "AccEngageVolume"], { desc: "Auto starts from a 50% baseline and follows cabin noise." }),
     card("alerts", "Optional Alerts", "bi-bell", ["GreenLightAlert", "LeadDepartingAlert", "LoudBlindspotAlert",
-      "LoudBlindspotAlertWhenDisengaged", "LoudBlindspotAlertMuteAtStandstill"]),
+      "LoudBlindspotAlertWhenDisengaged"]),
     card("pack", "Sound Pack", "bi-music-note-list", ["SoundPack"]),
   ],
   lane_change: [
@@ -67,14 +79,15 @@ const CHILDREN = {
     "SLCAdvanceHigherSeconds", "SLCAdvanceLowerSeconds", "slc:offset:*", "slc_reset"]]],
   // Stop lights and Model stop time stay: conditional mode and takeoffs use them without Enhanced Stops.
   profiles: [["ForceStops", "Off", ["AutoResumeStopSigns", "ForceStopDistanceOffset"]], ["CoastDownhills", "Off", ["DownhillSpeedSurplus"]]],
-  sounds: [["LoudBlindspotAlertWhenDisengaged", "Off", ["LoudBlindspotAlertMuteAtStandstill"]]],
   lane_change: [
     ["lane_change:auto", "Off", ["lane_change:require_cruise", "lane_change:delay", "lane_change:width"]],
     ["lane_change:close_gap", "Off", ["lane_change:close_gap_seconds"]],
   ],
   curve: [["CurveSpeedController", "Off", ["CurveSpeedControllerNoLead", "ShowCSCStatus"]]],
   power: [["power:enabled", "Stock", ["power:hours", "power:volts"]]],
-  sentry: [["sentry:enabled", "Off", ["sentry:sensitivity", "sentry:warning"]]],
+  sentry: [["sentry:enabled", "Off", ["sentry:live", "sentry:sensitivity", "sentry:warning", "sentry:cooldown", "sentry:wifi:*"]],
+    ["sentry:live", "Off", ["sentry:approach", "sentry:linger", "sentry:impact", "sentry:person_score", "sentry:vehicle_score",
+      "sentry:vehicle_growth", "sentry:obstruction_delay", "sentry:growth", "sentry:duration", "sentry:threshold", "sentry:vehicle", "sentry:obstruction", "sentry:cabin"]]],
   starport_options: [["StarPortAllowHevc", "Off", ["StarPortTallHevc"]]],
 }
 
@@ -103,7 +116,7 @@ export function settingParent(page, rows, index) {
 }
 
 export function groupSettings(page, rows, entries) {
-  const layout = CARDS[page]
+  const layout = CARDS[page]?.filter(({ unless }) => !unless || !rows.some(row => row.id === unless[0] && row.value === unless[1]))
   if (!layout || rows.some(row => row.heading)) return null
   const cards = layout.map(({ key, title, icon, desc, collapsed }) => ({ key, title, icon, desc, collapsible: !!collapsed, open: !collapsed, entries: [] }))
   const place = rows.map((row, index) => {

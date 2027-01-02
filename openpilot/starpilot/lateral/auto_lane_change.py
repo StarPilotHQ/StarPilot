@@ -112,7 +112,7 @@ def current_calibration(sm, now_mono_ns: int) -> bool:
 
 
 def auto_evidence(sm, model, direction: int, minimum_width_m: float, *, now_mono_ns: int,
-                  now_boot_ns: int, model_valid: bool, vehicle_capable: bool) -> LaneEvidence:
+                  now_boot_ns: int, model_valid: bool, vehicle_capable: bool, tracking=False) -> LaneEvidence:
   """Qualify only the just-filled model, with each clock in its own domain."""
   try:
     if not model_valid or not vehicle_capable or int(model.frameAge) > 1:
@@ -128,6 +128,6 @@ def auto_evidence(sm, model, direction: int, minimum_width_m: float, *, now_mono
     car_state = sm["carState"]
     if not (control.latActive and car_state.canValid and not car_state.canTimeout):
       return LaneEvidence.UNAVAILABLE
-    return adjacent_lane_evidence(model, direction, minimum_width_m)
+    return adjacent_lane_evidence(model, direction, minimum_width_m, tracking=tracking)
   except (AttributeError, TypeError, ValueError, OverflowError):
     return LaneEvidence.UNAVAILABLE

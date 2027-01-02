@@ -99,7 +99,7 @@ class GalaxyTeslaControls(TeslaControlsFeature):
 
   def apply(self, request):
     if not request.key.endswith(':speed') and request.value != AOL_ACTION:
-      if request.value not in NATIVE and not request.value.startswith("Go to "):
+      if request.value not in NATIVE and request.value not in self.navigation_options():
         return False
       request = replace(request, value=NATIVE.get(request.value, request.value))
     if request.key in (PREFIX + SCREEN, PREFIX + SCREEN + ':speed'):

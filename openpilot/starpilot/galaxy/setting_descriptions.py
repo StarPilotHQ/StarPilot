@@ -80,8 +80,7 @@ DESCRIPTIONS = {
                          'SET uses your current speed when you are above that floor.'),
   'StandardPersonalityBoostStrength': 'Sets how strongly End to End accelerates on clear roads. 100% matches the Aggressive default.',
   'AggressivePersonalityBoostStrength': 'Sets how strongly End to End accelerates on clear roads. 100% matches the Aggressive default.',
-  'RelaxedPersonalityBoostStrength': ('Sets how strongly End to End accelerates on clear roads. 0% leaves normal boost off. ' +
-                                     'Add Extra Boost can still help return to set speed.'),
+  'RelaxedPersonalityBoostStrength': 'Sets how strongly End to End accelerates on clear roads. 100% matches the Aggressive default.',
   'TrafficPersonalityBoost': 'Scales clear-road End to End assistance in Traffic Mode. 200% is the default and 0% is off.',
   'ConvergeToSetSpeed': 'Encourages End to End to always reach the set speed.',
   'FasterLeadTakeoff': ('Improves launches from a stop and responds sooner when a lead starts moving. ' +
@@ -202,7 +201,22 @@ DESCRIPTIONS = {
   'vasm:annotation': 'Annotate the window areas where the camera should look for vehicles.',
   'vasm:reset': 'Turns off visual spot monitoring and clears the selected window areas.',
   'sentry:enabled': 'Monitors parked motion and stores detected events when fresh parked sensor evidence is available.',
-  'sentry:sensitivity': 'Sets how large an acceleration change must be to count as parked motion. Lower values detect smaller changes.',
+  'sentry:cabin': 'Buffers interior video and saves it with events. Anyone with access to Galaxy recordings can view it.',
+  'sentry:person_score': 'Lower scores detect more people but can add false sightings. This also affects sightings saved with motion events.',
+  'sentry:vehicle_score': 'Raise the minimum detection score to filter out uncertain vehicle sightings. This may miss some vehicles.',
+  'sentry:growth': 'Sets how much taller a person must appear in the image before an approach alert.',
+  'sentry:vehicle_growth': 'Sets how much taller a vehicle must appear before an approach alert. Passing traffic is filtered separately.',
+  'sentry:obstruction_delay': 'Sets how long the wide camera must lose detail before an alert. Longer delays ignore brief lighting changes.',
+  'sentry:duration': 'Sets how many seconds a person must remain nearby before an alert.',
+  'sentry:threshold': 'Sets how hard a bump to the parked car must be to save an event. Lower it if light bumps set it off.',
+  'sentry:vehicle': 'Alerts when a vehicle appears to move toward the camera. A vehicle sighting alone never indicates contact.',
+  'sentry:obstruction': 'Alerts if the wide camera loses visible detail for several seconds. Darkness can also cause this.',
+  'sentry:approach': 'Alerts when a tracked person grows larger in the wide camera, suggesting movement toward the vehicle.',
+  'sentry:linger': 'Alerts when a person appears close to the car for the selected time.',
+  'sentry:impact': 'Alerts on sustained sharp movement. The sensor cannot tell what caused it. Turning this off keeps the evidence.',
+  'sentry:live': 'Keeps a rolling wide-camera recording while parked. Alerts can include a person seen up to 10 seconds before a bump. Uses more battery.',
+  'sentry:sensitivity': 'Sets how small a movement of the parked car can save an event. Lower it if passing cars or wind set it off.',
+  'sentry:cooldown': 'Sets how long to wait after an event before saving another. Strong bumps in Enhanced Sentry still save, as does ongoing movement once.',
   'sentry:warning': 'Sets how long detected motion must persist before a warning is recorded.',
   'sentry:reset': 'Turns off parked motion monitoring and restores its sensitivity and warning persistence defaults.',
   'conditional:reset': 'Restores the saved stop settings to defaults.',
@@ -397,6 +411,8 @@ def purpose(row):
     return 'Adds or subtracts this offset from the accepted speed limit within the displayed speed range.'
   if key.startswith('model_input:'):
     return "Chooses which version of the driving model this personality uses. Model default follows the model's own choice."
+  if key.startswith('sentry:wifi:'):
+    return 'Keeps Sentry off while connected to this network. It arms again about 2½ minutes after the connection ends.'
   if key.startswith('long_repair:'):
     return 'Restores the default value of this invalid longitudinal setting.'
   if key.startswith('long_reset:'):

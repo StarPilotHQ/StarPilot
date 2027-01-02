@@ -56,6 +56,16 @@ class RuntimeStatusTest(unittest.TestCase):
           self.saved = SavedPreferences(self.saved.raw + b" ", True, True, self.saved.preferences)
         self.assertEqual(self.status.runtime_snapshot(self.saved)[0], "Waiting for monitor")
 
+  def test_recording_clips_need_a_running_monitor(self):
+    self.assertEqual(self.status.recording_clips(), {})
+    clips = {f"{i:032x}": ["wide", "cabin"] for i in range(12)}
+    self.status.publish(Decision("armed"), self.saved.raw, "stored", health="x" * 160, clips=clips)
+    self.assertEqual(self.status.recording_clips(), dict(list(clips.items())[-8:]))
+    self.assertEqual(self.status.runtime_snapshot(self.saved)[0], "Monitoring motion")
+    self.now += TTL_NS + 1
+    self.boot_now += TTL_NS + 1
+    self.assertEqual(self.status.recording_clips(), {})
+
   def test_legacy_development_flag_does_not_gate_real_monitor_and_unsafe_status_is_rejected(self):
     self.status.publish(Decision("armed"), self.saved.raw, "idle")
     with patch.dict(os.environ, STARPILOT_SENTRY_DEVELOPMENT="0"):

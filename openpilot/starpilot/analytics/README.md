@@ -18,6 +18,11 @@ source documents, actions, free text, and user-defined sound-pack names are
 excluded. Each field records the saved value and its owner-defined default where
 available; it does not imply that the feature was actively controlling the car.
 
+For ZeroG, the parked report includes a hashed source and package ID for
+each enabled public package. It excludes private repositories, local imports
+and module settings. Browse counts each reporting device once per package
+over 30 days. Trending compares the last seven days with the previous seven.
+
 The Influx write API uses organization and bucket `StarPilot` with built-in
 client authentication. Operators can override it with `STARPILOT_STATS_TOKEN`
 or `/data/starpilot/analytics/token` (a regular file with mode `0600`, owned by

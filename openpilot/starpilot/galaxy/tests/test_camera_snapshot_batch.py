@@ -50,6 +50,7 @@ class CameraSnapshotBatchTest(unittest.TestCase):
   def setUp(self):
     self.clock = Clock()
     self.request = self.enterContext(patch('openpilot.starpilot.galaxy.camera_request.request'))
+    self.request_camera = self.enterContext(patch('openpilot.starpilot.galaxy.camera_request.request_camera'))
     self.mark_frame = self.enterContext(patch('openpilot.starpilot.galaxy.camera_request.mark_frame'))
     self.enterContext(patch('openpilot.starpilot.galaxy.camera_request.boot_ns', return_value=123))
     self.readers: dict[str, Reader | OSError] = {}

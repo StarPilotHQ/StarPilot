@@ -243,16 +243,16 @@ PROFILES["large"]["widgets"][NAV_MAP_WIDGET] = _nav_map
 
 SIGNAL_PROMPT_WIDGET = "signal_prompt"
 SIGNAL_PROMPT_SIZES = {"large": {"full": (720, 360), "medium": (720, 360), "small": (480, 240)},
-                       "compact": {"full": (320, 160), "medium": (320, 160), "small": (240, 120)}}
+                       "compact": {"full": (280, 140), "medium": (280, 140), "small": (220, 110)}}
 SIGNAL_PROMPT_FIELDS = ("turns", "lanes", "chime")
 SIGNAL_PROMPT_DEFAULTS = {"enabled": True, "size": "full", "turns": True, "lanes": True, "chime": True}
-for _profile, (_x, _y) in {"large": (570, 660), "compact": (78, 76)}.items():
-  _prompt = _widget("Blinker suggestion", SIGNAL_PROMPT_WIDGET, *SIGNAL_PROMPT_SIZES[_profile]["full"], _x, _y)
+for _profile, (_x, _y) in {"large": (570, 660), "compact": (98, 98)}.items():
+  _prompt = _widget("Navigation Prompts", SIGNAL_PROMPT_WIDGET, *SIGNAL_PROMPT_SIZES[_profile]["full"], _x, _y)
   _prompt["default"].update(cast(WidgetPlacement, dict(SIGNAL_PROMPT_DEFAULTS)))
   _prompt["sizes"] = {style: list(size) for style, size in SIGNAL_PROMPT_SIZES[_profile].items()}
   _prompt["promptToggles"] = True
   _prompt["note"] = ("Asks you to signal for a turn or lane change on your route. Full covers the whole screen; Medium and Small "
-                     + "stay where you place them, always on top. Hiding it also silences its chime.")
+                     + "stay where you place them. Hiding it also silences its chime.")
   PROFILES[_profile]["widgets"][SIGNAL_PROMPT_WIDGET] = _prompt
 
 UNIDEN_WIDGET = "uniden_alerts"
@@ -345,12 +345,82 @@ ROAD_BASE_WIDTH = 1860
 SIDEBAR_EXTRA = 300
 ANCHOR_SHIFT = {"steering_wheel": 1.0, "pip_right": 1.0, NAV_CARD_WIDGET: 1.0, NAV_MAP_WIDGET: 1.0, SIGNAL_PROMPT_WIDGET: .5,
                 "current_speed": .5, "torque_bar": .5, NOTIFICATION_WIDGET: .5, MODE_WIDGET: .5, CLOCK_WIDGET: .5, WEATHER_WIDGET: .5}
+
+
+def _expandable(widget: Widget, shift: float):
+  base = PROFILES["large"]["bounds"]
+  if shift:
+    widget["anchorShift"] = shift
+  widget["bounds"] = {**base, "x": base["x"] - shift * SIDEBAR_EXTRA, "width": base["width"] + SIDEBAR_EXTRA}
+  widget["expandable"] = True
+
+
 for _key, _widget_data in PROFILES["large"]["widgets"].items():
-  if _key in ANCHOR_SHIFT:
-    _widget_data["anchorShift"] = ANCHOR_SHIFT[_key]
-  _base = PROFILES["large"]["bounds"]
-  _widget_data["bounds"] = {**_base, "x": _base["x"] - ANCHOR_SHIFT.get(_key, 0) * SIDEBAR_EXTRA, "width": _base["width"] + SIDEBAR_EXTRA}
-  _widget_data["expandable"] = True
+  _expandable(_widget_data, ANCHOR_SHIFT.get(_key, 0))
+
+
+def road_card_bounds(width, height, side, view=None, placed=None):
+  compact = height <= 300
+  view, placed = view or {}, placed or {}
+  if view.get("shape") == "round":
+    w = h = placed.get("size", view.get("size", 54 if compact else 96))
+  else:
+    w = placed.get("width", view.get("width", 142 if compact else 254))
+    h = placed.get("height", view.get("height", 42 if compact else 72))
+  if compact:
+    x, y = 162, 52 if side == "left" else 102
+    if view.get("shape") == "round":
+      x, y = (193 if side == "left" else 273) - w // 2, (42 if side == "left" else 158 - h)
+    return min(max(0, x), 476 - w), min(max(0, y), height - h), w, h
+  x = width // 2 + (-w - 12 if side == "left" else 12)
+  return max(30, min(x, width - 30 - w)), min(int(.06 * height), height - 30 - h), w, h
+
+
+def road_card_widget(profile, side="left", view=None, *, viewport=None):
+  width, height = viewport or (ROAD_BASE_WIDTH, PROFILES[profile]["height"])
+  x, y, w, h = road_card_bounds(width, height, side, view)
+  widget = _widget("ZeroG", "zerog_card", w, h, x, y)
+  if viewport:
+    widget["default"]["enabled"] = False
+  elif profile == "large":
+    _expandable(widget, .5)
+  if view is not None:
+    if view.get("shape") == "round":
+      widget["resizable"] = {"min": 24, "max": 240, "default": w}
+      widget["default"]["size"] = w
+    else:
+      area = PROFILES[profile]["bounds"]
+      widget["box"] = {"minWidth": 64, "minHeight": 24, "maxWidth": area["width"], "maxHeight": area["height"]}
+      widget["default"].update(width=w, height=h)
+  return widget
+
+
+def saved_road_cards(layout, widgets, profile, *, viewport=None):
+  # Validate saved sizes even if the module is disabled or absent on this boot.
+  extra = layout.keys() - widgets.keys()
+  if len(extra) > 2 or any(type(k) is not str or not re.fullmatch(r"zerog_[0-9a-f]{24}", k) for k in extra):
+    raise ValueError("Invalid widget IDs")
+  cards = {}
+  for key in sorted(extra):
+    placement = layout[key]
+    if type(placement) is not dict:
+      raise ValueError("Invalid road card")
+    view = None  # Legacy comma layouts saved position and visibility only.
+    if "size" in placement:
+      view = {"shape": "round"}
+    elif viewport or placement.keys() & {"width", "height"}:
+      view = {"shape": "rect"}
+    widget = road_card_widget(profile, view=view, viewport=viewport)
+    for field in ("size", "width", "height"):
+      if field in widget["default"]:
+        limits = widget.get("resizable") or widget["box"]
+        suffix = "" if field == "size" else field.title()
+        if type(placement.get(field)) is not int or not limits["min" + suffix] <= placement[field] <= limits["max" + suffix]:
+          raise ValueError("Invalid road card size")
+    cards[key] = widget
+  return cards
+
+
 # Older documents retain every saved placement and gain this independent widget.
 OPTIONAL_WIDGETS = frozenset({NOTIFICATION_WIDGET, WEATHER_WIDGET, MODE_WIDGET, CLOCK_WIDGET, STOPPED_TIMER_WIDGET, CEM_GAUGE_WIDGET,
                               NAV_CARD_WIDGET, NAV_CHIP_WIDGET, NAV_MAP_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog",
@@ -417,12 +487,13 @@ def _fit_legacy_signal(placement: dict, bounds: Bounds) -> None:
 
 # Back-to-front order used when a layout first opts into custom layers.
 DEFAULT_WIDGET_ORDER = {
-  "large": (SIGNAL_PROMPT_WIDGET, NAV_MAP_WIDGET, "cruise_limits", CEM_GAUGE_WIDGET, "current_speed",
+  "large": (NAV_MAP_WIDGET, "cruise_limits", CEM_GAUGE_WIDGET, "current_speed",
             "steering_wheel", "torque_bar", "following_distance", "driver_monitor", MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
-            STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, "rear_fog", "pip_left", "pip_right", NOTIFICATION_WIDGET),
-  "compact": (SIGNAL_PROMPT_WIDGET, "speed_limit", "max_speed", "steering_wheel", "torque_bar",
+            STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, JETLINK_WIDGET, SIGNAL_WIDGET, UNIDEN_WIDGET, SIGNAL_PROMPT_WIDGET,
+            "rear_fog", "pip_left", "pip_right", NOTIFICATION_WIDGET),
+  "compact": ("speed_limit", "max_speed", "steering_wheel", "torque_bar",
               "driver_monitor", *RAIL_WIDGETS, MODE_WIDGET, CLOCK_WIDGET, WEATHER_WIDGET,
-              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, NAV_CHIP_WIDGET, "rear_fog", "pip_left"),
+              STOPPED_TIMER_WIDGET, NAV_CARD_WIDGET, NAV_CHIP_WIDGET, SIGNAL_PROMPT_WIDGET, "rear_fog", "pip_left"),
 }
 
 
@@ -802,9 +873,14 @@ def validate_document(value):
         result["roadColors"][profile][key] = color if key == "pathMode" else color.upper()
   for profile, data in PROFILES.items():
     layout = layouts[profile]
-    if type(layout) is not dict or set(layout) != set(data["widgets"]):
+    widgets = data["widgets"]
+    if type(layout) is not dict or not widgets.keys() <= layout.keys():
       raise ValueError("Invalid widget IDs")
-    for key, widget in data["widgets"].items():
+    # Layouts must still load without ZeroG, including during recovery.
+    extra = layout.keys() - widgets.keys()
+    if extra:
+      widgets = {**widgets, **saved_road_cards(layout, widgets, profile)}
+    for key, widget in widgets.items():
       placement = layout[key]
       legacy_signal = key == SIGNAL_WIDGET and type(placement) is dict and 'bluetooth' not in placement
       if key == SIGNAL_WIDGET and type(placement) is dict and any(field not in placement for field in ('size', 'scale', 'bluetooth', 'wifiName')):
@@ -816,7 +892,7 @@ def validate_document(value):
         layout[key] = placement
       if key == UNIDEN_WIDGET and type(placement) is dict:
         placement = layout[key] = uniden_display(placement)
-      bounds = widget_bounds(profile, key)
+      bounds = widget.get("bounds", data["bounds"])
       if profile == 'large' and key == 'current_speed' and value['version'] >= 20 and not value.get('centerSpeedDisplay'):
         bounds = cast(Bounds, {**bounds, 'x': data['bounds']['x']})
       if value['version'] < 8 and key in SPEED_LAYOUT_V7[profile]:
@@ -846,7 +922,9 @@ def validate_document(value):
       has_rotation = widget.get('rotateToggle') and type(placement) is dict and 'rotate' in placement
       if has_rotation:
         expected.add('rotate')
-      if widget.get("box"):
+      if key in extra:
+        expected = set(widget["default"])
+      elif widget.get("box"):
         expected |= {"width", "height", "opacity"}
       elif widget.get("opacity"):
         expected.add("opacity")
@@ -866,7 +944,7 @@ def validate_document(value):
         raise ValueError("Invalid widget placement")
       if has_rotation and type(placement['rotate']) is not bool:
         raise ValueError('Invalid wheel rotation setting')
-      if widget.get("box"):
+      if widget.get("box") and key not in extra:
         validate_map_box(placement, widget)
       elif widget.get("opacity"):
         low, high = widget["opacity"]["min"], widget["opacity"]["max"]
@@ -875,7 +953,7 @@ def validate_document(value):
       if widget.get("sizes") and (type(placement["size"]) is not str or placement["size"] not in widget["sizes"]):
         raise ValueError("Invalid widget style")
       if key == SIGNAL_PROMPT_WIDGET and any(type(placement[field]) is not bool for field in SIGNAL_PROMPT_FIELDS):
-        raise ValueError("Invalid blinker suggestion setting")
+        raise ValueError("Invalid navigation prompt setting")
       if key == SIGNAL_WIDGET and not valid_signal_scale(placement):
         raise ValueError("Invalid widget scale")
       if key in SPEED_CARD_WIDGETS and profile == 'large' and not valid_cruise_scale(placement):
@@ -909,6 +987,7 @@ def validate_document(value):
           elif profile == 'compact' and key == 'speed_limit':
             dimensions = (118, 132)
         dimension = (dimensions[0 if axis == 'x' else 1] if dimensions else
+                     placement["size"] if key in extra and "size" in placement else
                      size if key in WIDGET_SIZES else placement[extent] if widget.get("box") else
                      signal_size(placement)[0 if axis == 'x' else 1] if key == SIGNAL_WIDGET else
                      cruise_size(placement)[0 if axis == 'x' else 1] if key == "cruise_limits" else
@@ -940,10 +1019,11 @@ def validate_document(value):
     for profile, order in orders.items():
       if type(order) is list:
         if SIGNAL_PROMPT_WIDGET not in order:
-          order = [SIGNAL_PROMPT_WIDGET, *order]
+          index = order.index(NAV_CARD_WIDGET) + 1 if NAV_CARD_WIDGET in order else len(order)
+          order = [*order[:index], SIGNAL_PROMPT_WIDGET, *order[index:]]
         order = [*order, *(key for key in PROFILES[profile]['widgets']
                           if (key in OPTIONAL_WIDGETS or profile == 'large' and key == 'following_distance') and key not in order)]
-      result['widgetOrder'][profile] = validate_widget_order(order, PROFILES[profile]['widgets'])
+      result['widgetOrder'][profile] = validate_widget_order(order, result['layouts'][profile])
   if 'speedSources' in value:
     result['speedSources'] = value['speedSources']
   if 'speedSourcesCard' in value:

@@ -69,6 +69,8 @@ class CarState(CarStateBase):
     self.last_pedal_command_ns = 0
     self.pedal_ready = False
     self.lkas_button = 0
+    self.lkas_toggle: int | None = None
+    self.lkas_toggle_seen = False
     self.distance_button = 0
 
     self.pcm_follow_distance = 0
@@ -279,8 +281,18 @@ class CarState(CarStateBase):
       prev_lkas_button = self.lkas_button
       self.lkas_button = cp_cam.vl["LKAS_HUD"]["LDA_ON_MESSAGE"]
 
-      # Cycles between 1 and 2 when pressing the button, then rests back at 0 after ~3s
-      if self.lkas_button != 0 and self.lkas_button != prev_lkas_button:
+      # The camera flips this bit once per press and holds it, even across drives (seen on a 2023 RAV4 Hybrid)
+      toggled = False
+      if self.CP.flags & ToyotaFlags.TSS2 and cp_cam.ts_nanos["LKAS_HUD"]["SET_ME_X02"] > 0:
+        toggle = int(cp_cam.vl["LKAS_HUD"]["SET_ME_X02"]) & 0x10
+        toggled = self.lkas_toggle is not None and toggle != self.lkas_toggle
+        self.lkas_toggle = toggle
+        self.lkas_toggle_seen |= toggled
+
+      # Fallback until the bit has flipped: this message cycles between 1 and 2 when pressing the button, then rests
+      # back at 0 after ~3s. The camera skips it while LDA is unavailable, and on some other presses.
+      lda_message = self.lkas_button != 0 and self.lkas_button != prev_lkas_button
+      if toggled or (lda_message and not self.lkas_toggle_seen):
         buttonEvents.extend(create_button_events(1, 0, {1: ButtonType.lkas}) +
                             create_button_events(0, 1, {1: ButtonType.lkas}))
 

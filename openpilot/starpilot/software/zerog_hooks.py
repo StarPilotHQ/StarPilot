@@ -100,7 +100,7 @@ def check(targets, code, source):
       definition(source(path), name, target, kind)
     except (FileNotFoundError, MissingDefinition) as exc:
       if not opts.get("optional"):
-        raise ValueError(f"Missing or unsupported hook target {target}") from exc
+        raise ValueError(f"Missing or unsupported hook target {target}. Check for a StarPilot update or ask the module author.") from exc
       skipped.append(target)
     except OSError as exc:
       raise ValueError(f"Could not read hook target {target}") from exc

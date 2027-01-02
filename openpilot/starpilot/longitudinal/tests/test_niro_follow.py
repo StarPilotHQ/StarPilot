@@ -151,3 +151,42 @@ def test_actual_planner_final_target_and_both_present_mpc_obstacles():
   assert result == first['target']
   for kwargs, result in captured[1:]:
     assert result == pytest.approx(min(kwargs['previous_target'] + .0625, max(kwargs['previous_target'] - .1, kwargs['target'])))
+
+
+@pytest.mark.parametrize('candidate,lead,e2e,active', [
+  (CAR.KIA_NIRO_PHEV_2022, False, True, True),
+  (CAR.KIA_NIRO_PHEV_2022, True, True, False),
+  (CAR.KIA_NIRO_PHEV_2022, False, False, False),
+  (CAR.KIA_NIRO_EV, False, True, False),
+])
+def test_niro_set_speed_taper(candidate, lead, e2e, active):
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import get_cruise_accel
+  car = params(candidate)
+  planner = LongitudinalPlanner(car, init_v=16., init_a=1.7)
+  sm = frame(speed=16.)
+  sm['carState'].vCruise = 64.
+  sm['selfdriveState'].experimentalMode = e2e
+  sm['selfdriveState'].personality = 'aggressive'
+  sm['modelV2'].action.desiredAcceleration = 1.7
+  sm['radarState'].leadOne.present = sm['radarState'].leadTwo.present = lead
+  with patch('openpilot.selfdrive.controls.lib.longitudinal_planner.get_cruise_accel', wraps=get_cruise_accel) as cruise:
+    planner.update(sm, now_ns=sm.now_ns, drive_id=DRIVE_NS)
+    args, kwargs = cruise.call_args
+    assert (kwargs['taper_delay'] is not None) == active
+    before = get_cruise_accel(*args, **{**kwargs, 'taper_delay': None})
+    if active:
+      assert 1.64 < planner.a_cruise < before
+    else:
+      assert planner.a_cruise == before
+
+
+def test_niro_taper_only_limits_positive_acceleration_and_respects_jerk():
+  from openpilot.selfdrive.controls.lib.longitudinal_planner import get_cruise_accel
+  car = params(CAR.KIA_NIRO_PHEV_2022)
+  for speed in (14., 16., 17., 18., 19.):
+    for previous in (-.5, 0., .5, 1., 1.7):
+      args = (True, 64. / 3.6, speed, previous, 0., car, .05, 0., True)
+      before = get_cruise_accel(*args, predicted_speed=speed)
+      after = get_cruise_accel(*args, predicted_speed=speed, taper_delay=.5)
+      assert min(0., before) <= after <= before
+      assert abs(after - previous) <= .06

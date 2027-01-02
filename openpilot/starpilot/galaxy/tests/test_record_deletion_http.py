@@ -50,6 +50,13 @@ def test_record_deletion_auth_confirmation_refresh_and_idempotence(tmp_path):
       assert request(route, {'all': True}, cookie)[0] == 400
       assert request(route, {'all': True, 'confirmed': False}, cookie)[0] == 400
       assert request(route, {'all': True, 'confirmed': True}, cookie, 'https://outside.invalid')[0] == 403
+    protect = '/api/sentry/events/protect'
+    selection = {'eventId': receipt.event_id, 'protected': True}
+    assert request(protect, selection)[0] == 401
+    assert request(protect, selection, cookie, 'https://outside.invalid')[0] == 403
+    assert request(protect, selection, cookie)[1]['events'][0]['protected']
+    assert request('/api/sentry/events/delete', {'all': True, 'confirmed': True}, cookie)[1]['events'][0]['protected']
+    assert request(protect, dict(selection, protected=False), cookie)[0] == 200
     assert request('/api/sentry/events/delete', {'eventId': '../crash'}, cookie)[0] == 400
     status, data, _ = request('/api/sentry/events/delete', {'eventId': receipt.event_id}, cookie)
     assert status == 200 and data['events'] == [] and data['storageBytes'] == 0 and data['more'] is False

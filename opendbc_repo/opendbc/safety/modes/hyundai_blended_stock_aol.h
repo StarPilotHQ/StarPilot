@@ -62,7 +62,7 @@ static void blended_aol_clear(void) {
   blended_aol_idle_owned[1] = false;
   blended_aol_token_ts = 0U;
   blended_aol_token_source = 3U;
-  aol_host_axis_mask = 0U;
+  safety.aol_host_axis_mask = 0U;
   for (unsigned int i = 0U; i < 3U; i++) {
     blended_aol_neutral[i] = false;
     blended_aol_pressed[i] = false;
@@ -99,20 +99,20 @@ static uint8_t blended_aol_request_mask(void) {
   const bool token_expired = blended_aol_token && !blended_aol_claimed &&
     (safety_get_ts_elapsed(now, blended_aol_token_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool request_expired = blended_aol_request_seen &&
-    (safety_get_ts_elapsed(now, aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
-  if (relay_malfunction || safety_rx_checks_invalid || token_expired || request_expired ||
-      (blended_aol_session && !heartbeat_engaged)) {
+    (safety_get_ts_elapsed(now, safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+  if (safety.relay_malfunction || safety.safety_rx_checks_invalid || token_expired || request_expired ||
+      (blended_aol_session && !safety.heartbeat_engaged)) {
     blended_aol_clear();
-  } else if (heartbeat_engaged) {
+  } else if (safety.heartbeat_engaged) {
     blended_aol_session = true;
-    if (blended_aol_long && controls_allowed && blended_aol_main_seen && blended_aol_main &&
-        (safety_get_ts_elapsed(now, blended_aol_main_ts) <= 100000U) && ((aol_host_axis_mask & 1U) != 0U)) {
+    if (blended_aol_long && safety.controls_allowed && blended_aol_main_seen && blended_aol_main &&
+        (safety_get_ts_elapsed(now, blended_aol_main_ts) <= 100000U) && ((safety.aol_host_axis_mask & 1U) != 0U)) {
       // Normal paired enable can seed lateral; a lateral token never enables long.
       blended_aol_token = true;
       blended_aol_token_source = 0U;
       blended_aol_token_ts = now;
     }
-    result = aol_host_axis_mask & (blended_aol_long ? 3U : 1U);
+    result = safety.aol_host_axis_mask & (blended_aol_long ? 3U : 1U);
     if ((result != 0U) && blended_aol_token) {
       blended_aol_claimed = true;
     }
@@ -138,10 +138,10 @@ static uint8_t blended_aol_permission_mask(void) {
     const bool stock_main = blended_aol_hda2 && !blended_aol_long && blended_aol_main_current(now);
     const bool stock_buttons_current = (blended_aol_source_ts[0] != 0U) &&
       (safety_get_ts_elapsed(now, blended_aol_source_ts[0]) <= 300000U);
-    if (stock_main && stock_buttons_current && controls_allowed && cruise_engaged_prev) {
+    if (stock_main && stock_buttons_current && safety.controls_allowed && safety.cruise_engaged_prev) {
       blended_aol_stock_continuation = true;
     }
-    if (controls_allowed || blended_aol_token || blended_aol_brake_continuation ||
+    if (safety.controls_allowed || blended_aol_token || blended_aol_brake_continuation ||
         (blended_aol_stock_continuation && stock_main && stock_buttons_current)) {
       result = 1U;
     }
@@ -151,7 +151,7 @@ static uint8_t blended_aol_permission_mask(void) {
     if (!blended_aol_main_current(now)) {
       blended_aol_clear();
       result = 0U;
-    } else if (aol_rx_healthy() && controls_allowed && !brake_pressed && !gas_pressed &&
+    } else if (aol_rx_healthy() && safety.controls_allowed && !safety.brake_pressed && !safety.gas_pressed &&
                ((blended_aol_request_mask() & 2U) != 0U)) {
       result |= 2U;
     } else {
@@ -198,8 +198,8 @@ static void blended_aol_rx(const CANPacket_t *msg) {
     if (!blended_aol_long && msg_matches(msg, 0x394U, pt, 8U)) {
       const bool brake = ((msg->data[5] >> 5U) & 3U) == 2U;
       // HDA I may carry existing steering through a stock ACC brake only with fresh MAIN and active SCC.
-      const bool paired = stock_hda2 || (cruise_engaged_prev && blended_aol_main_current(now));
-      if (paired && brake && !brake_pressed && controls_allowed && blended_aol_owned[0] &&
+      const bool paired = stock_hda2 || (safety.cruise_engaged_prev && blended_aol_main_current(now));
+      if (paired && brake && !safety.brake_pressed && safety.controls_allowed && blended_aol_owned[0] &&
           (safety_get_ts_elapsed(now, blended_aol_tx_ts[0]) <= AOL_HOST_REQUEST_TIMEOUT_US) &&
           ((blended_aol_request_mask() & 1U) != 0U) && aol_rx_healthy()) {
         blended_aol_brake_continuation = true;
@@ -225,9 +225,9 @@ static void blended_aol_rx(const CANPacket_t *msg) {
         const bool stock_owned = stock_hda2 && blended_aol_stock_continuation && blended_aol_main_current(now) &&
           (blended_aol_source_ts[0] != 0U) && (safety_get_ts_elapsed(now, blended_aol_source_ts[0]) <= 300000U);
         const bool retain_lateral = !GET_BIT(msg, 3U) && (gesture_owned || stock_owned) &&
-          blended_aol_session && heartbeat_engaged && blended_aol_request_seen && ((aol_host_axis_mask & 1U) != 0U) &&
-          (safety_get_ts_elapsed(now, aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US) &&
-          aol_rx_healthy() && !relay_malfunction && !safety_rx_checks_invalid;
+          blended_aol_session && safety.heartbeat_engaged && blended_aol_request_seen && ((safety.aol_host_axis_mask & 1U) != 0U) &&
+          (safety_get_ts_elapsed(now, safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US) &&
+          aol_rx_healthy() && !safety.relay_malfunction && !safety.safety_rx_checks_invalid;
         if (!retain_lateral) {
           blended_aol_clear();
         }
@@ -256,7 +256,7 @@ static void blended_aol_rx(const CANPacket_t *msg) {
       }
       if (!pressed) {
         blended_aol_neutral[source] = true;
-      } else if (blended_aol_neutral[source] && !blended_aol_pressed[source] && (aol_host_axis_mask == 0U)) {
+      } else if (blended_aol_neutral[source] && !blended_aol_pressed[source] && (safety.aol_host_axis_mask == 0U)) {
         blended_aol_token = true;
         blended_aol_claimed = false;
         blended_aol_token_ts = now;
@@ -275,7 +275,7 @@ static void blended_aol_configure(uint16_t param) {
   blended_aol_long = (param == 0x2004U) || (param == 0x2014U);
 #endif
   blended_aol_hda2 = (param == 0x2010U) || (param == 0x2014U);
-  blended_aol_enabled = ((param == 0x2000U) || (param == 0x2010U) || blended_aol_long) && ((unsigned int)alternative_experience == 32U);
+  blended_aol_enabled = ((param == 0x2000U) || (param == 0x2010U) || blended_aol_long) && ((unsigned int)safety.alternative_experience == 32U);
   if (blended_aol_enabled) {
     static const AolSafetyPolicy policy = {
       .reset = blended_aol_reset,
@@ -381,8 +381,8 @@ static void blended_aol_tx(const CANPacket_t *msg, bool accepted) {
         if (blended_aol_owned[0]) {
           blended_aol_angle_anchor = blended_aol_tx_ts[0];
         }
-        const bool neutral_cut = !blended_aol_long && vehicle_moving && blended_aol_high_angle &&
-          ((aol_host_axis_mask & 1U) != 0U) && ((GET_BYTES_LE(msg, 2, 2) & 0x7FFU) == 1024U) &&
+        const bool neutral_cut = !blended_aol_long && safety.vehicle_moving && blended_aol_high_angle &&
+          ((safety.aol_host_axis_mask & 1U) != 0U) && ((GET_BYTES_LE(msg, 2, 2) & 0x7FFU) == 1024U) &&
           (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_ts) <= 20000U);
         if (accepted && !active && (GET_BIT(msg, 28U) || neutral_cut) &&
             (blended_aol_owned[0] || (blended_aol_angle_cuts == 1U)) &&
@@ -401,7 +401,7 @@ static void blended_aol_tx(const CANPacket_t *msg, bool accepted) {
       if (blended_aol_hda2) {
         const bool zero_torque = (((msg->data[6] & 0xFU) << 7U) | (msg->data[5] >> 1U)) == 1024U;
         blended_aol_idle_owned[0] = accepted && !active && zero_torque && aol_rx_healthy() &&
-                                    !safety_rx_checks_invalid && !relay_malfunction;
+                                    !safety.safety_rx_checks_invalid && !safety.relay_malfunction;
         if (!blended_aol_idle_owned[0]) {
           blended_aol_idle_owned[1] = false;
         }
@@ -409,14 +409,14 @@ static void blended_aol_tx(const CANPacket_t *msg, bool accepted) {
     }
     if (blended_aol_hda2 && (msg->addr == 0x2A4U) && (msg->bus == 0U) && !retain_camera_ownership) {
       blended_aol_idle_owned[1] = accepted && blended_aol_idle_owned[0] && aol_rx_healthy() &&
-                                  !safety_rx_checks_invalid && !relay_malfunction &&
+                                  !safety.safety_rx_checks_invalid && !safety.relay_malfunction &&
                                   (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_tx_ts[0]) <= AOL_HOST_REQUEST_TIMEOUT_US);
     }
     for (unsigned int i = 0U; i < count; i++) {
       const unsigned int bus = blended_aol_hda2 && (i >= 2U) ? 1U : 0U;
       if ((msg->addr == addresses[i]) && (msg->bus == bus) && !retain_camera_ownership) {
         blended_aol_owned[i] = accepted_current && ((i == 0U) || (blended_aol_owned[0] &&
-          safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_tx_ts[0]) <= AOL_HOST_REQUEST_TIMEOUT_US)) && aol_rx_healthy() && (controls_allowed || (blended_aol_permission_mask() != 0U));
+          safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_tx_ts[0]) <= AOL_HOST_REQUEST_TIMEOUT_US)) && aol_rx_healthy() && (safety.controls_allowed || (blended_aol_permission_mask() != 0U));
         blended_aol_tx_ts[i] = microsecond_timer_get();
       }
     }
@@ -428,7 +428,7 @@ static bool blended_aol_fwd(int bus, int addr) {
     ((addr == (blended_aol_hda2 ? 0x50 : 0x340)) ||
      (addr == (blended_aol_hda2 ? 0x2A4 : 0x364)) || (!blended_aol_hda2 && (addr == 0x485)));
   if (blended_aol_enabled && blended_aol_hda2 && (bus == 2) &&
-      aol_rx_healthy() && !safety_rx_checks_invalid && !relay_malfunction) {
+      aol_rx_healthy() && !safety.safety_rx_checks_invalid && !safety.relay_malfunction) {
     const uint32_t now = microsecond_timer_get();
     const bool primary_current = blended_aol_idle_owned[0] &&
       (safety_get_ts_elapsed(now, blended_aol_tx_ts[0]) <= AOL_HOST_REQUEST_TIMEOUT_US);
@@ -437,8 +437,8 @@ static bool blended_aol_fwd(int bus, int addr) {
         (safety_get_ts_elapsed(now, blended_aol_tx_ts[1]) <= AOL_HOST_REQUEST_TIMEOUT_US));
     }
   }
-  if (blended_aol_enabled && (bus == 2) && aol_rx_healthy() && (controls_allowed || (blended_aol_permission_mask() != 0U))) {
-    if ((addr == 0x340) && (blended_aol_angle_cuts != 0U) && !relay_malfunction && !safety_rx_checks_invalid &&
+  if (blended_aol_enabled && (bus == 2) && aol_rx_healthy() && (safety.controls_allowed || (blended_aol_permission_mask() != 0U))) {
+    if ((addr == 0x340) && (blended_aol_angle_cuts != 0U) && !safety.relay_malfunction && !safety.safety_rx_checks_invalid &&
         (safety_get_ts_elapsed(microsecond_timer_get(), blended_aol_angle_anchor) <= BLENDED_HDAI_LKAS_TIMEOUT_US)) {
       blocked = true;
     }

@@ -112,6 +112,37 @@ def test_offroad_in_park(monkeypatch, tmp_path, wake):
     h.park()
 
 
+@pytest.mark.parametrize('fault', ['GEAR_PACKET', 'WHEEL_SPEEDS', 'PCM_CRUISE', 'shift', 'LKAS_HUD'])
+def test_park_with_slow_toyota_hud(monkeypatch, fault):
+  from opendbc.car.toyota.interface import CarInterface
+  from opendbc.car.toyota.values import CAR
+  from openpilot.starpilot.tests.test_parked_vehicle import CANFixture
+
+  h = Harness(monkeypatch, enabled=False)
+  cp = CarInterface.get_non_essential_params(CAR.TOYOTA_CAMRY_TSS2)
+  can = CANFixture(monkeypatch, cp.as_reader())
+  h.params.get.return_value = cp.to_bytes()
+  h.owner.generic_enabled = True
+  h.park()
+  h.now = can.now + 2_000_000_000 - TICK
+  assert h.step(started=False) == Mode.OFFROAD
+  wake_by = {'shift': 25, 'LKAS_HUD': 32}.get(fault, 27)
+  for tick in range(wake_by + 1):
+    for frame_index in range(10):
+      can.now += TICK // 10
+      omit = [] if tick % 10 == 0 and frame_index == 1 else ['LKAS_HUD']
+      if tick >= 25:
+        omit.append(fault)
+      gear = can.drive if tick >= 25 and fault == 'shift' else can.park
+      can.queue.append(can.event(gear=gear, omit=omit).as_reader())
+    mode = h.step(started=False)
+    if mode == Mode.AUTO:
+      assert tick >= 25
+      break
+  else:
+    pytest.fail('did not wake')
+
+
 @pytest.mark.parametrize('gear', [2, 4])
 def test_park_dwell_and_automatic_resume_use_existing_offroad_path(monkeypatch, gear):
   h = Harness(monkeypatch)

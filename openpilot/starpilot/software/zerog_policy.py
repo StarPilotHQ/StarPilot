@@ -14,9 +14,6 @@ PROTECTED = (
 RESERVED = re.compile(rb"driverMonitoring|driverStateV2|dmonitoring|driver_monitor|DriverStatus|faceDetected|awarenessStatus|" +
                       rb"ConnectProvider|STARPILOT_CLOUD|STARPILOT_ZEROG|[.]cloud-provider|/starpilot/connect|" +
                       rb"AthenadUploadQueue|networkMetered|AlwaysOnDM|DriverCamera|MonitoringMode|DriverDistracted", re.I)
-SCOPES = ("openpilot/selfdrive/controls/", "openpilot/selfdrive/car/", "openpilot/selfdrive/modeld/",
-          "openpilot/starpilot/car/", "openpilot/starpilot/aol/", "openpilot/starpilot/flm/",
-          "openpilot/starpilot/navigation/", "opendbc_repo/opendbc/car/", "opendbc_repo/opendbc/safety/", "panda/")
 RESTRICTED = "This package changes a protected StarPilot component."
 CONNECTION = "Use Wi-Fi, Ethernet, a personal SIM or phone tethering on your comma to download ZeroG models."
 
@@ -37,23 +34,198 @@ def review(path, original, proposed):
     raise ValueError(RESTRICTED)
 
 
+# Classify authority changes while staging the verified payload, never on the driving loop.
+VEHICLE_CODE = ("opendbc_repo/opendbc/car/", "openpilot/starpilot/car/", "openpilot/selfdrive/car/",
+                "openpilot/starpilot/lateral/", "openpilot/starpilot/longitudinal/", "openpilot/selfdrive/controls/")
+LIMIT_PATHS = (*VEHICLE_CODE, ".zerog-hooks/", ".zerog-extensions/")
+LIMIT_NAME = re.compile(
+  r"(?:[a-z0-9]+_)*(?:(?P<accel>(?:max|min)_(?:(?:lat(?:eral)?|long(?:itudinal)?)_)?accel|accel_(?:max|min)|accel_limits)|" +
+  r"(?P<torque>steer_max|(?:steer_)?torque_max|max_(?:steer|steer_torque|torque))|" +
+  r"steer_(?:delta_up|delta_down|driver_.*)|(?:steer_)?torque_min|min_torque|(?:steering|torque)_limits)(?:_.*)?$", re.I)
+LIMIT_FUNCTIONS = {"get_pid_accel_limits", "apply_driver_steer_torque_limits", "apply_meas_steer_torque_limits"}
+# Provider policy only. Vehicle command limits are set separately.
+ACCEL_BOUND = 4.0  # m/s², either direction on either axis
+
+
+# LongitudinalLimits stores raw CAN values. These are the release signal
+# scales and offsets for the modes that use min_accel and max_accel.
+CAN_ACCEL = {
+  "ford": (.0039, -20), "volvo_eucd": (.04, 0),
+  **dict.fromkeys(("tesla", "tesla_hw1", "tesla_raven"), (.04, -15)),
+  **dict.fromkeys(("honda", "hyundai", "hyundai_canfd", "rivian"), (.01, 0)),
+  **dict.fromkeys(("toyota", "volkswagen_meb", "volkswagen_mqb", "volkswagen_pq"), (.001, 0)),
+}
+
+
+def firmware_changes_limits(path, original, proposed):
+  from collections import Counter, defaultdict, deque
+
+  def limits(data):
+    code = re.sub(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\])*"', ' ', (data or b"").decode().replace("\\\n", ""), flags=re.S)
+    defines = dict(re.findall(r"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+([^\n]+)", code))
+    bounds = defaultdict(deque)
+
+    def record(key, value):
+      value = defines.get(value.strip(), value)
+      bounds[key].append(re.sub(r"\s+", "", value))
+
+    # Compare the output fields, independently of message lists, RX checks,
+    # board initialization and the rest of the safety mode.
+    for key, value in re.findall(r"\b(\w+)\s*=(?!=)\s*([^\s,;{}][^,;{}]*)", code):
+      if LIMIT_NAME.fullmatch(key) or key in ("max_steer_power", "max_rate_up", "max_rate_down", "max_rt_delta", "max_gas", "min_gas", "max_brake"):
+        record(key, value)
+    for key, value in defines.items():
+      if LIMIT_NAME.fullmatch(key):
+        record(key, value)
+    for value in re.findall(r"\.max_torque_lookup\s*=\s*(\{(?:[^{}]|\{[^{}]*\})*\})", code):
+      record("max_torque_lookup", value)
+    # Some modes supply maximum torque as the first argument of a limits macro.
+    for key, torque in re.findall(r"\bTorqueSteeringLimits\s+(\w+)\s*=\s*\w+\s*\(\s*([^,]+),", code):
+      record(key, torque)
+    checks = Counter(re.findall(r"\b(steer_(?:torque|angle|curvature)_cmd_checks(?:_vm)?|longitudinal_(?:accel|gas|brake)_checks)\s*\(", code))
+    return bounds, checks
+
+  def number(value):
+    if value and re.fullmatch(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)[fFuUlL]*", value):
+      return float(value.rstrip("fFuUlL"))
+    return None
+
+  mode = Path(path).stem
+  before, old_checks = limits(original)
+  after, checks = limits(proposed)
+  if old_checks - checks:
+    return True
+  for key, values in after.items():
+    for raw in values:
+      old = before[key].popleft() if before[key] else None
+      if old == raw:
+        continue
+      match = LIMIT_NAME.fullmatch(key)
+      if key in ("min_gas", "max_gas") and mode == "ford":
+        scale, offset = .01, -5
+      elif match and match.lastgroup == "accel":
+        scale, offset = CAN_ACCEL.get(mode, (1, 0)) if key in ("min_accel", "max_accel") else (1, 0)
+      else:
+        prior, value = number(old), number(raw)
+        if prior is None or value is None or not (value >= prior if key == "min_gas" else 0 < value <= prior):
+          return True
+        continue
+      # Some vehicles select between two literal limits at runtime.
+      choices = raw.partition("?")[2].split(":") if "?" in raw else [raw]
+      for choice in choices:
+        value = number(choice)
+        if value is None or not round((-ACCEL_BOUND - offset) / scale) <= value <= round((ACCEL_BOUND - offset) / scale):
+          return True
+  return any(before.values())
+
+
+def firmware_source(path):
+  return path.endswith((".c", ".h")) and path.startswith(("opendbc_repo/opendbc/safety/", "panda/", *VEHICLE_CODE))
+
+
+def changes_limits(path, original, proposed):
+  if original == proposed:
+    return False
+  if firmware_source(path):
+    return firmware_changes_limits(path, original, proposed)
+  if not path.endswith(".py") or not path.startswith(LIMIT_PATHS):
+    return False
+  import ast
+
+  def number(node):
+    if isinstance(node, ast.Constant) and type(node.value) in (int, float):
+      return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub) and (value := number(node.operand)) is not None:
+      return -value
+    return None
+
+  def bound(n):
+    return number(n.value if isinstance(n, (ast.Assign, ast.AnnAssign)) else n)
+
+  def bounded_accel(node):
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+      node = node.value
+    if isinstance(node, (ast.Tuple, ast.List)):
+      return bool(node.elts) and all(bounded_accel(v) for v in node.elts)
+    value = number(node)
+    return value is not None and abs(value) <= ACCEL_BOUND
+
+  def limit_key(name):
+    # CarParams uses camelCase while controller constants use underscores.
+    key = re.sub(r"([a-z])([A-Z])", r"\1_\2", name)
+    return key if LIMIT_NAME.fullmatch(key) else None
+
+  def definitions(data):
+    for node in ast.walk(ast.parse(data or b"")):
+      if isinstance(node, ast.FunctionDef) and node.name in LIMIT_FUNCTIONS:
+        yield node.name, node
+      elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+          for t in ast.walk(target):
+            if isinstance(t, (ast.Name, ast.Attribute)) and isinstance(t.ctx, ast.Store):
+              name = t.id if isinstance(t, ast.Name) else t.attr
+              if key := limit_key(name):
+                yield key, node
+      elif isinstance(node, ast.Call):
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        if name in LIMIT_FUNCTIONS:
+          # Changing the requested torque still passes through the same limiter.
+          if name.startswith("apply_") and node.args:
+            node.args = node.args[1:]
+          yield name, node
+        elif name == "setattr" and len(node.args) == 3 and isinstance(node.args[1], ast.Constant):
+          field = node.args[1].value
+          if isinstance(field, str) and (key := limit_key(field)):
+            yield key, node.args[2]
+        elif name in ("clip", "_clip") and len(node.args) == 3:
+          request, low, high = node.args
+          field = getattr(request, "attr", getattr(request, "id", ""))
+          if field in ("accel", "accel_cmd", "apply_torque", "apply_steer", "steer_torque", "lat_accel", "lateral_accel"):
+            # Compare the bounds, independently of the requested value.
+            for side, bound in (("min", low), ("max", high)):
+              yield side + "_" + field.removesuffix("_cmd"), bound
+
+  # Compare each bound with its own release value. Never equate raw steering
+  # torque units with m/s², or treat a removed or unknown limiter as a reduction.
+  previous = {}
+  for key, node in definitions(original):
+    previous.setdefault(key, []).append(node)
+  for key, node in definitions(proposed):
+    old = previous[key].pop(0) if previous.get(key) else None
+    if old and ast.dump(old) == ast.dump(node):
+      continue
+    if old is None and isinstance(node, ast.Call) and key in LIMIT_FUNCTIONS and len(node.args) <= 3 and not node.keywords:
+      continue
+    if key == "get_pid_accel_limits" and isinstance(node, ast.FunctionDef) and len(node.body) == 1:
+      result = node.body[0]
+      if isinstance(result, ast.Return) and isinstance(result.value, ast.Tuple) and len(result.value.elts) == 2 and bounded_accel(result.value):
+        continue
+    match = LIMIT_NAME.fullmatch(key)
+    if match and match.lastgroup == "accel" and bounded_accel(node):
+      continue
+    if match and match.lastgroup == "torque" and old:
+      before, after = bound(old), bound(node)
+      if before is not None and after is not None and 0 <= after <= before:
+        continue
+    return True
+  return any(previous.values())
+
+
 def isolated(item):
   port = item.get("port", {})
   if not port:
     return False
-  ext = port.get("extension", {})
-  if port.get("firmware") or port.get("safetyMode") or "driving" in ext.get("access", ()):
-    return True
-  if (port.get("platforms") and not port.get("dashcam") and not port.get("radar") and not port.get("system")):
+  if item.get("outputLimits"):
     return True
   from openpilot.starpilot.software.zerog_extensions import BINDINGS
+  ext = port.get("extension", {})
   for key in (*port.get("targets", {}), *ext.get("bindings", {}), *(p for paths in ext.get("aliases", {}).values() for p in paths)):
-    name = BINDINGS.get(key, key).partition(":")[0].replace(".", "/") + ".py"
-    if name.startswith(("opendbc/", *SCOPES)):
+    module, _, method = BINDINGS.get(key, key).partition(":")
+    path = ("opendbc_repo/" if module.startswith("opendbc.") else "") + module.replace(".", "/") + ".py"
+    if path.startswith(VEHICLE_CODE) and method.partition("@")[0].split(".")[-1] in LIMIT_FUNCTIONS:
       return True
-  return any(f["path"].startswith(SCOPES) and not (port.get("dashcam") and "/car/" in f["path"] and
-             f["path"].endswith(("/values.py", "/interface.py", "/carstate.py", "/fingerprints.py", "/__init__.py")))
-             for f in item.get("files", ()))
+  return False
 
 
 def required(item):

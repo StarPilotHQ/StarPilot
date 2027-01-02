@@ -12,6 +12,7 @@ import os
 from openpilot.starpilot.galaxy.recording_media import MediaLease, RecordingMediaBusy, RecordingMediaMissing
 from openpilot.starpilot.galaxy.replay_channel import CHUNK, FOOTAGE_BATCH, ReplayChannels, ReplayPeer
 from openpilot.starpilot.galaxy.replay_http import ReplayHTTPError
+from openpilot.starpilot.galaxy.sentry_events import SentryEventsUnavailable
 
 SESSION, CLIENT = 'a' * 32, 'b' * 32
 DATA = bytes(range(256)) * 900  # three and a half chunks
@@ -82,9 +83,9 @@ class ReplayChannelTest(unittest.TestCase):
     self.addCleanup(directory.cleanup)
     self.root = directory.name
 
-  def connect(self, replay, current=lambda: True, footage=None, *, remote=False):
+  def connect(self, replay, current=lambda: True, footage=None, *, sentry=None, remote=False):
     from libdatachannel import Description
-    channels = ReplayChannels(replay, self.root, footage=footage)
+    channels = ReplayChannels(replay, self.root, footage=footage, sentry=sentry)
     pc, channel, opened, messages, offer = browser()
     answer = channels.open(offer, ('token', b'g'), current, relay=remote)
     self.assertEqual(answer['type'], 'answer')
@@ -162,6 +163,25 @@ class ReplayChannelTest(unittest.TestCase):
     channel.send(json.dumps({'id': 1, 'type': 'footage', 'segment': 'route--0', 'camera': 'rlog', 'offset': 0}))
     self.assertTrue(peer.closed.wait(5))
     self.assertEqual(source.opened, [])
+
+  def test_sentry_clips_cross_the_channel(self):
+    source, _ = self.footage()
+    def clip(event, camera):
+      if event != 'c' * 32:
+        raise SentryEventsUnavailable
+      return source.open(event, camera=camera)
+    channels, channel, messages = self.connect(FakeReplay(), sentry=clip, remote=True)
+    def ask(event, camera='cabin', offset=0):
+      channel.send(json.dumps({'id': 5, 'type': 'sentry', 'event': event, 'camera': camera, 'offset': offset}))
+    ask('c' * 32, offset=FOOTAGE_BATCH)
+    header, body = self.read(messages)
+    self.assertEqual((header['size'], body), (len(FOOTAGE), FOOTAGE[FOOTAGE_BATCH:]))
+    self.assertEqual(source.opened, [('c' * 32, 'cabin')])
+    ask('d' * 32)
+    self.assertEqual(self.read(messages)[0]['status'], 404)
+    peer, = channels.peers
+    ask('../secret')
+    self.assertTrue(peer.closed.wait(5))
 
   def test_owner_answers_pass_through(self):
     _, channel, messages = self.connect(FakeReplay(batch=None))

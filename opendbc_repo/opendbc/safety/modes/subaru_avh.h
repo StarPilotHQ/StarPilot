@@ -43,14 +43,14 @@ static bool subaru_avh_ready(uint32_t now) {
   ready &= (subaru_avh_data[6][3] == 4U);
   ready &= (rpm >= 400U) && (subaru_avh_data[2][4] == 0U) && (subaru_avh_data[3][3] == 4U);
   ready &= (subaru_avh_data[5][2] & 8U) != 0U;
-  ready &= !vehicle_moving && !controls_allowed;
+  ready &= !safety.vehicle_moving && !safety.controls_allowed;
   return ready;
 }
 
 static void subaru_avh_rx(const CANPacket_t *msg) {
   static const unsigned int SUBARU_AVH_INPUTS[] = {0x6BBU, 0x32BU, 0x40U, 0x48U, 0x13AU, 0x174U, 0x48U};
   static const uint8_t SUBARU_AVH_BUSES[] = {1U, 1U, 1U, 1U, 1U, 1U, 0U};
-  if (subaru_avh_enabled && (controls_allowed || lateral_controls_allowed() || vehicle_moving || gas_pressed || subaru_software_fault)) {
+  if (subaru_avh_enabled && (safety.controls_allowed || lateral_controls_allowed() || safety.vehicle_moving || safety.gas_pressed || subaru_software_fault)) {
     subaru_avh_done = true;
   }
   if (subaru_avh_enabled && !subaru_avh_done) {
@@ -89,7 +89,7 @@ static void subaru_avh_rx(const CANPacket_t *msg) {
         }
       }
     }
-    if (controls_allowed || (safety_get_ts_elapsed(now, subaru_avh_start) > 30000000U)) {
+    if (safety.controls_allowed || (safety_get_ts_elapsed(now, subaru_avh_start) > 30000000U)) {
       subaru_avh_done = true;
     }
     if (!subaru_avh_ready(now)) {
@@ -111,14 +111,14 @@ static bool subaru_avh_tx(const CANPacket_t *msg) {
   const uint32_t elapsed = safety_get_ts_elapsed(now, subaru_avh_start);
   const bool followup = subaru_avh_count > 0U;
   bool allowed = subaru_avh_enabled && !subaru_avh_done && (subaru_avh_count < 4U) &&
-                 (msg->addr == 0x6BBU) && (msg->bus == 1U) && (GET_LEN(msg) == 8U) && !relay_malfunction && !safety_rx_checks_invalid &&
-                 aol_rx_healthy() && !lateral_controls_allowed() && !gas_pressed && !subaru_software_fault &&
+                 (msg->addr == 0x6BBU) && (msg->bus == 1U) && (GET_LEN(msg) == 8U) && !safety.relay_malfunction && !safety.safety_rx_checks_invalid &&
+                 aol_rx_healthy() && !lateral_controls_allowed() && !safety.gas_pressed && !subaru_software_fault &&
                  (elapsed >= 10000000U) && (elapsed <= 30000000U) && subaru_avh_ready(now) &&
                  subaru_avh_stable && (safety_get_ts_elapsed(now, subaru_avh_stable_since) >= 3000000U);
   // Rejected required wheel-speed input must also invalidate its cached source.
   for (int i = 0; i < current_safety_config.rx_checks_len; i++) {
     const RxCheck *check = &current_safety_config.rx_checks[i];
-      const RxStatus *status = &rx_status[i];
+      const RxStatus *status = &safety.rx_status[i];
     if (((unsigned int)check->msg[status->index].addr == 0x13AU) && (check->msg[status->index].bus == 1U)) {
       allowed &= status->valid_checksum && (status->wrong_counters < MAX_WRONG_COUNTERS);
     }

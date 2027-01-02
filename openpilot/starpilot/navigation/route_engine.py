@@ -163,15 +163,18 @@ class NavigationRoute:
       if self.total_distance < 1 or offset < 1:
         raise ValidationError('The route is empty')
       self.starts = [step.start for step in self.steps]
-      blocks = []
-      for i in range(0, len(self.points) - 1, 64):
-        xs, ys = zip(*self.points[i:i + 65], strict=True)
-        min_y, max_y = min(ys), max(ys)
-        blocks.append((i, min(i + 64, len(self.points) - 1), min(xs), max(xs), min_y, max_y, max(abs(min_y), abs(max_y))))
-      self._blocks = tuple(blocks)
-      self._preview = [{'longitude': self.points[i][0], 'latitude': self.points[i][1]} for i in simplify(self.points)]
+      self._index_geometry()
     except (KeyError, TypeError, IndexError, AttributeError):
       raise ValidationError('The map service returned an incomplete route') from None
+
+  def _index_geometry(self) -> None:
+    blocks = []
+    for i in range(0, len(self.points) - 1, 64):
+      xs, ys = zip(*self.points[i:i + 65], strict=True)
+      min_y, max_y = min(ys), max(ys)
+      blocks.append((i, min(i + 64, len(self.points) - 1), min(xs), max(xs), min_y, max_y, max(abs(min_y), abs(max_y))))
+    self._blocks = tuple(blocks)
+    self._preview = [{'longitude': self.points[i][0], 'latitude': self.points[i][1]} for i in simplify(self.points)]
 
   def preview(self) -> list[dict]:
     return self._preview
@@ -200,7 +203,7 @@ class NavigationRoute:
     route.starts = [row.start for row in route.steps]
     route.total_distance = max(1., self.total_distance + finish - self.steps[-1].end)
     route.total_duration = max(0., self.total_duration + duration - step.duration)
-    route._preview = [{'longitude': route.points[i][0], 'latitude': route.points[i][1]} for i in simplify(route.points)]
+    route._index_geometry()
     return route
 
   def progress(self, position, speed: float | None, bearing: float | None = None) -> Progress:

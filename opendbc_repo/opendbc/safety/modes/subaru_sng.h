@@ -80,9 +80,9 @@ static bool subaru_sng_fresh(const SubaruSngSource *source, uint32_t age) {
 }
 
 static bool subaru_sng_ready(void) {
-  return controls_allowed && subaru_software_main && !subaru_software_fault &&
-    !vehicle_moving && !brake_pressed && !gas_pressed && !relay_malfunction &&
-    !safety_rx_checks_invalid && aol_rx_healthy() &&
+  return safety.controls_allowed && subaru_software_main && !subaru_software_fault &&
+    !safety.vehicle_moving && !safety.brake_pressed && !safety.gas_pressed && !safety.relay_malfunction &&
+    !safety.safety_rx_checks_invalid && aol_rx_healthy() &&
     subaru_sng_fresh(&subaru_sng_throttle, 20000U) && (subaru_sng_throttle.data[4] == 0U) &&
     subaru_sng_fresh(&subaru_sng_brake, 40000U) &&
     ((((uint32_t)subaru_sng_brake.data[4] >> 4U) | ((uint32_t)subaru_sng_brake.data[5] << 4U)) == 0U) &&
@@ -94,7 +94,7 @@ static bool subaru_sng_ready(void) {
 static void subaru_sng_rx(const CANPacket_t *msg) {
   if (subaru_sng_enabled) {
     if ((msg->addr == 0x13AU) && (msg->bus == 0U)) {
-      if (vehicle_moving) {
+      if (safety.vehicle_moving) {
         subaru_sng_standstill_seen = false;
       } else if (!subaru_sng_standstill_seen) {
         subaru_sng_standstill_seen = true;
@@ -199,10 +199,10 @@ static bool subaru_sng_tx(const CANPacket_t *msg) {
 
 static bool subaru_sng_fwd(int bus, int addr) {
   const uint32_t now = microsecond_timer_get();
-  const bool driver_brake = brake_pressed ||
+  const bool driver_brake = safety.brake_pressed ||
     ((((uint32_t)subaru_sng_brake.data[4] >> 4U) | ((uint32_t)subaru_sng_brake.data[5] << 4U)) != 0U);
   return subaru_sng_enabled && aol_rx_healthy() && (bus == 0) &&
-    (((addr == 0x40) && !gas_pressed && (subaru_sng_throttle.data[4] == 0U) &&
+    (((addr == 0x40) && !safety.gas_pressed && (subaru_sng_throttle.data[4] == 0U) &&
       subaru_sng_throttle.valid && subaru_sng_throttle_lease &&
       (safety_get_ts_elapsed(now, subaru_sng_throttle_tx_ts) < 20000U)) ||
      ((addr == 0x139) && !driver_brake && subaru_sng_brake.valid && subaru_sng_brake_lease &&

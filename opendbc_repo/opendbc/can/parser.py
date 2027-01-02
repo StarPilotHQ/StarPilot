@@ -30,6 +30,7 @@ class MessageState:
   counter_fail: int = 0
   first_seen_nanos: int = 0
   last_warning_log_nanos: int = 0
+  last_checksum_fail_nanos: int = 0
   store_history: bool = True
   require_exact_size: bool = False
 
@@ -102,6 +103,7 @@ class MessageState:
           expected_checksum = sig.calc_checksum(self.address, sig, bytearray(dat))
           if tmp != expected_checksum:
             checksum_failed = True
+            self.last_checksum_fail_nanos = nanos
             self.rate_limited_log(nanos, f"checksum failed: received {hex(tmp)}, calculated {hex(expected_checksum)}")
 
         if not self.ignore_counter and sig.type == 1:  # COUNTER

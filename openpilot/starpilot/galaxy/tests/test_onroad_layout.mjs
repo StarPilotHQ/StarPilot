@@ -89,6 +89,39 @@ assert.equal(validSnapshot(restoredCompact), true, "Restored small-UI defaults a
 assert.deepEqual(clampPlacement(restoredCompact.metadata.profiles.compact, "max_speed", 174, 25, restoredCompact.document.layouts.compact), {x:174, y:25})
 assert.deepEqual(clampPlacement(restoredCompact.metadata.profiles.compact, "speed_limit", 330, 20, restoredCompact.document.layouts.compact), {x:330, y:20})
 assert.deepEqual(restoredCompact.document.layouts.large, data.document.layouts.large)
+{
+  const { document, defaults, metadata } = snapshot()
+  const key = "zerog_" + "a".repeat(24)
+  const profile = metadata.profiles.compact, layout = document.layouts.compact
+  const card = { ...widget("ZeroG · Status", "zerog_card", 142, 42, 162, 52), colors: {} }
+  profile.widgets[key] = card
+  layout[key] = { ...card.default, enabled: true }
+  defaults.layouts.compact[key] = { ...layout[key] }
+  assert.equal(validDocument(document, metadata), true)
+  const vm = { profile, layout, selectedWidget: card, selectedPosition: layout[key], selectedSize: [142, 42],
+    state: { selected: key, profile: "compact" }, previewX: id => layout[id].x }
+  const warning = () => OnroadLayoutPage.computed.roadCardWarning.call(vm)
+  assert.equal(warning(), "")
+  layout[key].x = 100
+  assert.match(warning(), /Maximum speed/)
+  layout.max_speed.enabled = false
+  assert.equal(warning(), "")
+  layout[key].x = 335
+  assert.equal(validDocument(document, metadata), false)
+  Object.assign(card, {shape: "round", width: 54, height: 54, resizable: {min: 24, max: 240, default: 54}})
+  Object.assign(layout[key], {x: 166, size: 54})
+  assert.equal(validDocument(document, metadata), true)
+  layout[key].size = 241
+  assert.equal(validDocument(document, metadata), false)
+  delete card.resizable
+  delete layout[key].size
+  Object.assign(card, {shape: "rect", box: {minWidth: 64, maxWidth: 476, minHeight: 24, maxHeight: 240}})
+  Object.assign(layout[key], {width: 158, height: 52})
+  assert.equal(validDocument(document, metadata), true)
+  layout[key].width = 311
+  assert.equal(validDocument(document, metadata), false)
+}
+
 const withMode = copy(data)
 const modeId = "driving_mode_descriptions"
 withMode.metadata.profiles.compact.widgets[modeId] = {
@@ -1597,4 +1630,18 @@ for (const profile of ["large", "compact"]) {
   assert.equal(vm.state.draft.autoHideWidgetBar, false)
   vm.setWidgetBarAutoHide(true)
   assert.equal(Object.hasOwn(vm.state.draft, "autoHideWidgetBar"), false)
+}
+
+{
+  const layout = { nav_card: { x: 96, y: 16 }, signal_prompt: { x: 98, y: 98, size: 'small' }, clock: { x: 330, y: 3 } }
+  const sizes = { full: [280, 140], medium: [280, 140], small: [220, 110] }
+  const vm = {
+    state: { selected: 'nav_card' }, layout, layers: null, previewHidden: () => false,
+    layerWidgets: [{ id: 'clock', width: 118, height: 20 }, { id: 'signal_prompt', kind: 'signal_prompt', width: 280, height: 140, sizes },
+      { id: 'nav_card', width: 368, height: 142 }]
+  }
+  const order = () => OnroadLayoutPage.computed.renderWidgets.call(vm).map(widget => widget.id)
+  assert.deepEqual(order(), ['nav_card', 'signal_prompt', 'clock'], 'a placed prompt follows the layer list')
+  layout.signal_prompt.size = 'full'
+  assert.deepEqual(order(), ['signal_prompt', 'nav_card', 'clock'], 'the full-screen outline stays clear of other widgets')
 }

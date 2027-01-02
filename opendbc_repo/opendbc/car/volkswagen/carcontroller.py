@@ -120,19 +120,20 @@ class CarController(CarControllerBase):
     actuators = CC.actuators
     hud_control = CC.hudControl
     can_sends = []
-    # The physical Cancel or pedal sample can precede the next controls update.
-    mqb_override = self.mqb_hud and self.CP.openpilotLongitudinalControl and (
-      CS.gra_stock_values.get("GRA_Abbrechen", 0) or CS.out.gasPressed or CS.out.parkingBrake or (CS.out.brakePressed and not CS.out.standstill))
-    mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
-    # One apply only. Gas always keeps long_active false and both requests inactive.
-    driver_override = (0 < self.mqb_gas_override_ns == now_nanos and mqb_override and not mqb_acc_fault and
-                       CS.out.gasPressed and CC.enabled and not CC.longActive and CC.cruiseControl.override)
-    self.mqb_gas_override_ns = 0
-    lat_active = CC.latActive and not mqb_acc_fault
-
     # Card finalizes the AOL safety configuration after constructing the controller.
     # Panda forwards stock EPS and LDW whenever it does not own steering.
     mqb_aol = self.mqb_hud and (stock_aol_qualified(self.CP, marked_only=True) or long_aol_qualified(self.CP, marked_only=True))
+    # Current TSK can withdraw MAIN before the next controls update.
+    main_off = mqb_aol and not CS.out.cruiseState.available
+    mqb_override = self.mqb_hud and self.CP.openpilotLongitudinalControl and (
+      main_off or CS.gra_stock_values.get("GRA_Abbrechen", 0) or CS.out.gasPressed or CS.out.parkingBrake or
+      (CS.out.brakePressed and not CS.out.standstill))
+    mqb_acc_fault = self.mqb_hud and self.CP.openpilotLongitudinalControl and CS.out.accFaulted
+    # One apply only. Gas always keeps long_active false and both requests inactive.
+    driver_override = (0 < self.mqb_gas_override_ns == now_nanos and mqb_override and not main_off and not mqb_acc_fault and
+                       CS.out.gasPressed and CC.enabled and not CC.longActive and CC.cruiseControl.override)
+    self.mqb_gas_override_ns = 0
+    lat_active = CC.latActive and not (main_off or mqb_acc_fault)
 
     # **** Steering Controls ************************************************ #
 

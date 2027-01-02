@@ -51,7 +51,7 @@ class Messages:
       self.recv_time[name] = (now - 10_000_000) / 1e9
       self.logMonoTime[name] = now - 10_000_000 if name in ("deviceState", "accelerometer") else self.clock.boot() - 10_000_000
       self.updated[name] = True
-    self.messages["deviceState"] = NS(started=False, carBatteryCapacityUwh=1_000_000)
+    self.messages["deviceState"] = NS(started=False, thermalStatus=NS(raw=0), carBatteryCapacityUwh=1_000_000)
     self.messages["pandaStates"] = [NS(ignitionLine=False, ignitionCan=False, pandaType="uno")]
     self.messages["peripheralState"] = NS(pandaType="uno", voltage=self.voltage)
     # A real Cap'n Proto event is serialized and decoded before projection.
@@ -257,6 +257,126 @@ class TestRuntime(unittest.TestCase):
     self.params.put_bool("DoShutdown", True, block=True)
     self.assertNotEqual(self.tick().state, "armed")
     self.assertEqual(len(self.events), 1)
+
+  def test_live_impulse_with_recent_person_warns_once_then_releases_on_shutdown(self):
+    Path(self.params.get_param_path(KEY)).write_bytes(encode(Preferences(True, live=True)))
+    self.runtime._fast_motion = Mock(return_value=None)
+    live = self.runtime.live = Mock()
+    live.next_alert.return_value = None
+    for _ in range(902):
+      self.tick()
+    live.update.assert_called_with(True)
+    self.runtime._fast_motion.side_effect = [(self.clock.mono, 250)] + [None] * 1300
+    assert self.tick(acceleration=(0., 0., 12.)).event == "warning"
+    for i in range(12):
+      self.tick(acceleration=(0., 0., 12. if i % 2 else 9.81))
+    live.record.assert_called_once()
+    self.messages.voltage = (self.cutoff + 2) * 100
+    for _ in range(602):
+      self.tick()
+    live.update.assert_called_with(False)
+    self.messages.voltage = (self.cutoff + 4) * 100
+    self.tick()
+    self.tick()
+    live.update.assert_called_with(True)
+    self.params.put_bool("DoShutdown", True, block=True)
+    self.tick()
+    live.update.assert_called_with(False)
+
+  def test_visual_alert_needs_no_motion_and_impact_mute_keeps_evidence(self):
+    Path(self.params.get_param_path(KEY)).write_bytes(encode(Preferences(True, live=True, approach=True, impact=False)))
+    self.runtime._fast_motion = Mock(return_value=None)
+    live = self.runtime.live = Mock()
+    live.next_alert.return_value = None
+    for _ in range(902):
+      self.tick()
+    stamp = self.clock.mono
+    live.next_alert.return_value = ("approach", stamp, b"person")
+    self.tick()
+    assert live.record.call_args.kwargs == {"trigger": "approach", "jpeg": b"person"}
+    live.next_alert.return_value = None
+    self.runtime._fast_motion.side_effect = [(self.clock.mono, 250), None]
+    assert self.tick(acceleration=(0., 0., 12.)).impact
+    assert live.record.call_args.kwargs == {"trigger": "impact", "muted": True, "peak": 250}
+    assert not self.tick().impact
+    assert live.record.call_count == 2
+
+  def cooling_runtime(self, **changes):
+    Path(self.params.get_param_path(KEY)).write_bytes(encode(Preferences(True, live=True, approach=True, cooldown=1, **changes)))
+    self.runtime._fast_motion = Mock(return_value=None)
+    live = self.runtime.live = Mock()
+    live.next_alert.return_value = None
+    for _ in range(902):
+      self.tick()
+    def see(trigger="approach"):
+      before = live.record.call_count
+      live.next_alert.return_value = (trigger, self.clock.mono, b"photo")
+      self.tick()
+      live.next_alert.return_value = None
+      return live.record.call_count > before
+    def bump():
+      before = live.record.call_count
+      self.runtime._fast_motion.return_value = (self.clock.mono, 250)
+      self.tick(acceleration=(0., 0., 12.))
+      self.runtime._fast_motion.return_value = None
+      return live.record.call_count > before
+    return see, bump
+
+  def test_cooldown_holds_people_but_not_bumps_or_a_covered_camera(self):
+    see, bump = self.cooling_runtime()
+    assert see() and not see()
+    for _ in range(300):
+      self.tick()
+    assert bump() and see("obstruction") and not see()
+    for _ in range(280):
+      self.tick()
+    assert not see()
+    for _ in range(20):
+      self.tick()
+    assert see()  # the bump did not extend the minute
+
+  def test_muted_bump_does_not_hold_back_people(self):
+    see, bump = self.cooling_runtime(impact=False)
+    assert bump() and see() and not see()
+
+  def test_alerting_bump_starts_the_cooldown(self):
+    see, bump = self.cooling_runtime()
+    assert bump() and not see()
+
+  def test_cooldown_keeps_one_repeated_motion_event_while_movement_goes_on(self):
+    Path(self.params.get_param_path(KEY)).write_bytes(encode(Preferences(True, cooldown=5)))
+    for _ in range(901):
+      self.tick()
+    def shake(seconds):
+      for index in range(seconds * 10):
+        self.tick(acceleration=(0., 0., 10. if index % 2 else 9.81))
+      return [event[0] for event in self.events]
+    assert shake(280) == ["warning", "alarm"]
+    assert len(shake(300)) <= 4
+
+  def test_quiet_wifi_disarms_and_leaving_it_arms_again(self):
+    status = self.runtime.status = Mock()
+    self.runtime.battery = Mock()
+    quiet = self.runtime.quiet_wifi = Mock(return_value=False)
+    for _ in range(902):
+      self.tick()
+    assert self.tick().state == "armed"
+    quiet.return_value = True
+    assert self.tick().state == "paused_wifi"
+    for index in range(40):
+      assert self.tick(acceleration=(0., 0., 12. if index % 2 else 9.81)).state == "paused_wifi"
+    assert status.publish.call_args.args[0].state == "paused_wifi"
+    assert self.events == []
+    self.messages.voltage = (self.cutoff + 1) * 100
+    for _ in range(610):
+      self.tick()
+    self.runtime.battery.assert_called_once()  # still warns about the battery
+    self.params.put_bool("IsOffroad", False, block=True)
+    self.messages.voltage = 12_500
+    quiet.return_value = False
+    self.tick()
+    self.params.put_bool("IsOffroad", True, block=True)
+    assert self.tick().state == "arming"
 
   def test_first_jolt_prewarms_cameras_before_the_warning(self):
     prewarms = []

@@ -203,8 +203,8 @@ static bool tesla_sync_step_allowed(uint32_t now, bool stock_aeb, bool autopark,
   }
   tesla_sync_refill(now);
   return tesla_sync_enabled &&
-    controls_allowed && heartbeat_engaged && aol_rx_healthy() && !relay_malfunction &&
-    vehicle_moving && !brake_pressed && !stock_aeb && !autopark && !stock_lkas &&
+    safety.controls_allowed && safety.heartbeat_engaged && aol_rx_healthy() && !safety.relay_malfunction &&
+    safety.vehicle_moving && !safety.brake_pressed && !stock_aeb && !autopark && !stock_lkas &&
     tesla_sync_drive && tesla_sync_occupant && tesla_sync_native_active && tesla_sync_di_valid &&
     tesla_sync_seen && tesla_sync_neutral && !tesla_sync_blocked && !tesla_sync_pending && !tesla_sync_cmd_asserted &&
     (tesla_sync_tokens > 0U) && (tesla_sync_speed > 2) && (tesla_sync_speed < 508) &&

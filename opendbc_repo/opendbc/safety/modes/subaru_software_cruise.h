@@ -102,8 +102,8 @@ static bool subaru_software_tx(const CANPacket_t *msg) {
   const uint32_t now = microsecond_timer_get();
   const uint8_t button = msg->data[5] & 0x1CU;
   const uint8_t copy = subaru_software_copies;
-  bool allowed = subaru_software_enabled && controls_allowed && subaru_software_main && !subaru_software_fault &&
-    !brake_pressed && !gas_pressed && vehicle_moving && !relay_malfunction && !safety_rx_checks_invalid && aol_rx_healthy() &&
+  bool allowed = subaru_software_enabled && safety.controls_allowed && subaru_software_main && !subaru_software_fault &&
+    !safety.brake_pressed && !safety.gas_pressed && safety.vehicle_moving && !safety.relay_malfunction && !safety.safety_rx_checks_invalid && aol_rx_healthy() &&
     subaru_software_gear_valid && subaru_software_drive &&
     (safety_get_ts_elapsed(now, subaru_software_gear_ts) <= 100000U) &&
     subaru_software_buttons_valid && ((subaru_software_buttons[5] & 0x1CU) == 0U) &&

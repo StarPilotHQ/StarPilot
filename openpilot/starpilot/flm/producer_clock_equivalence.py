@@ -18,7 +18,7 @@ PRODUCER_SOURCE_HASHES = (
   ('openpilot', 'system/camerad/cameras/spectra.cc', '4fa26c17f0fb792a4ab6815657beccddee1d641faa2fd02e5aa7393f717a2f3a'),
   ('openpilot', 'system/camerad/cameras/camera_qcom2.cc', 'b34c24c9984a0ac086f7b961cb7ff09d0501231da50aaad0e676bb3dc3f2edd9'),
   ('openpilot', 'system/camerad/cameras/camera_common.cc', 'bd9a416a6ee21047b4deec6df04276d8717cd92fe14de43f3e9daff86b62bb8f'),
-  ('openpilot', 'selfdrive/modeld/modeld.py', 'ac84dc9a382b768f7dd2d0582329b7b44b18918787d928c98a8c3e088d0fe902'),
+  ('openpilot', 'selfdrive/modeld/modeld.py', '12d0faa757b3088e032fd0178a861ef4e29b03f99a2948cb74fc89f3965bcc12'),
   ('openpilot', 'starpilot/car/tesla/model_smoothing.py', '461c63d648c5e132fb9fa22b3c488c18e2b3b27544a9ec00a4c334e0803e6346'),
   ('openpilot', 'starpilot/car/gm/model_smoothing.py', '1511413c76c32c815b83bb02f3454f743e046a09b8b654187fed3e1042d6949f'),
   ('openpilot', 'starpilot/car/volkswagen/model_smoothing.py', 'c56e767e5308ea27a07ec023f32a4d6a546e365e32e158aa78a4af04e211ad12'),
@@ -33,10 +33,10 @@ PRODUCER_SOURCE_HASHES = (
   ('msgq', 'visionipc/visionipc_client.cc', 'd142cd60eedabfc581e9770fcd6f0ca81b762ba9dbc608b54dd20a27a317a52d'),
   ('msgq', 'visionipc/visionipc.h', 'e21425d41aea4e01a19ed17969f0e9ff6f76caeb8f6818860c76791e042b92b9'),
   ('msgq', 'visionipc/visionipc_py.cc', '6c131c4f5eccb9f822f1aaae63733f26b1427c52340b61c9cdaf6cd4aee2f89d'),
-  ('rednose', 'helpers/kalmanfilter.py', '103e29e336d87ad23134495d5db4853a3f72c9677a8422d0697d70ec1ae1cd4e'),
+  ('rednose', 'helpers/kalmanfilter.py', '3999e800a26a3b39921a247bcfec777220182dcc2259cacb7b4dc66de9ada38e'),
   ('rednose', 'helpers/ekf_sym.py', 'e56d50c5c6cd11f1ebc2b682e1b30e60fee89856a8225a30bdf4b2ce0a7b7dc0'),
   ('rednose', 'helpers/ekf_sym.cc', 'cb9003888d56fd9da8b45402030c6821e83333c3146867e1759e44b2fda20771'),
-  ('rednose', 'helpers/ekf_sym_pyx.pyx', '039236aeb965d87a5ac7a880e40e8cb15ddd09685ada12b17bcc540681ed0b17'),
+  ('rednose', 'helpers/ekf_sym_pyx.cc', '88f250112e927739aaa6b3c9db6c3476deea04c81f0019b2efc38f8d5e47d796'),
   ('rednose', 'helpers/ekf_sym.h', 'f08854f4336900737ff2e9ff7a5ec930f245795d394e02468f0a4fd73a4a9068'),
 )
 KERNEL_ABI_SOURCE_PIN = (

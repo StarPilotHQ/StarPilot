@@ -79,9 +79,11 @@ class VehicleSelectionHttpTest(unittest.TestCase):
       data = b'{\n  "make": "Dodge",\n  "model": "Intrepid",\n  "year": 2003,\n  "mode": "dashcam"\n}\n'
       # Older installs used the data-only Intrepid registration. Keep testing its upgrade path.
       source = zg.load_catalog(root, "default")
-      legacy = zg.lookup(source["packages"], "dodge-intrepid")
-      legacy.update(kind="Vehicle", manifest="", requires={}, base="", version="0.3.0",
-                    files=[{"path": "vehicle.json", "size": len(data), "sha256": zg.digest(data)}])
+      source["packages"].append(zg.package(source, {
+        "id": "dodge-intrepid", "name": "Intrepid", "version": "0.3.0", "experimental": False,
+        "author": "Test", "description": "Legacy dashcam registration",
+        "files": [{"path": "vehicle.json", "size": len(data), "sha256": zg.digest(data)}],
+      }))
       default = root / "default.json"
       default.write_bytes(zg.encode({source["id"]: source}))
       with patch.object(zg.trust, "DEFAULT", default), patch.object(zg, "manage", local), \

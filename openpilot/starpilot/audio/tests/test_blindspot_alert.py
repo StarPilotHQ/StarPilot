@@ -2,7 +2,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE, KEYS, blindspot_alert
+from openpilot.starpilot.audio.blindspot_alert import ALERT_TYPE, KEYS, MIN_ADVISORY_SPEED, blindspot_alert
 from openpilot.selfdrive.selfdrived.alertmanager import AlertManager
 from openpilot.selfdrive.selfdrived.events import Alert, AlertSize, AlertStatus, AudibleAlert, ET, Priority, VisualAlert
 from openpilot.common.params import Params
@@ -24,7 +24,7 @@ class Messages(dict):
 
 def car(**kw):
   return NS(**({'leftBlinker': True, 'rightBlinker': False, 'leftBlindspot': True, 'rightBlindspot': False,
-               'canValid': True, 'canTimeout': False} | kw))
+               'canValid': True, 'canTimeout': False, 'standstill': False, 'vEgo': 10.0} | kw))
 
 
 @pytest.mark.parametrize('blocked', [False, True])
@@ -73,17 +73,23 @@ def test_vehicle_enters_blindspot_with_signal_already_on(side, active, source):
   assert alert() is None
 
 
-def test_standstill_mute_only_applies_without_lateral_when_enabled():
-  for fields in ({'standstill': True}, {'vEgo': 0.49}):
-    assert blindspot_alert(car(**fields), Messages(), loud=False, without_lateral=True,
-                           lane_change_blocked=False, now_ns=NOW, car_ns=NOW - 10_000_000, car_valid=True)
-    assert not blindspot_alert(car(**fields), Messages(), loud=False, without_lateral=True,
-                               lane_change_blocked=False, now_ns=NOW, car_ns=NOW - 10_000_000, car_valid=True,
-                               mute_at_standstill=True)
-    # LoudBlindspotAlert during an active/blocked lane change is never muted at standstill.
-    assert blindspot_alert(car(**fields), Messages(active=True), loud=True, without_lateral=False,
-                           lane_change_blocked=True, now_ns=NOW, car_ns=NOW - 10_000_000, car_valid=True,
-                           mute_at_standstill=True)
+@pytest.mark.parametrize('active,side_detector', [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize('speed,standstill,expected', [
+  (0., True, False), (0.49, False, False), (4., False, False),
+  (MIN_ADVISORY_SPEED - 0.001, False, False), (MIN_ADVISORY_SPEED, False, True),
+  (10., True, False), (float('nan'), False, False),
+])
+def test_general_advisory_speed_floor(active, side_detector, speed, standstill, expected):
+  alert = blindspot_alert(car(vEgo=speed, standstill=standstill), Messages(active=active), loud=active,
+                          without_lateral=not active, lane_change_blocked=False, now_ns=NOW,
+                          car_ns=NOW - 10_000_000, car_valid=True, side_detector_only=side_detector)
+  assert bool(alert) == expected
+
+
+def test_blocked_lane_change_warning_is_preserved():
+  assert blindspot_alert(car(vEgo=0., standstill=True), Messages(active=True), loud=True, without_lateral=False,
+                         lane_change_blocked=True, now_ns=NOW, car_ns=NOW - 10_000_000, car_valid=True,
+                         mute_at_standstill=True)
 
 
 def test_right_side_and_stale_or_offroad_inputs():
@@ -125,9 +131,7 @@ def test_switch_defaults_persistence_and_exact_authority(tmp_path):
   params = Params(str(tmp_path))
   allowed = True
   owner = SoundsOwner(params, lambda: allowed)
-  mute_row = next(row for row in owner.snapshot().rows if row.key == KEYS[2])
-  assert not mute_row.available
-  assert not owner.apply(FeatureSettingsRequest(KEYS[2], mute_row.source, 'On'))
+  assert all(row.key != KEYS[2] for row in owner.snapshot().rows)
   for key in KEYS[:2]:
     row = next(row for row in owner.snapshot().rows if row.key == key)
     assert row.value == 'Off' and row.default_value == 'Off'
@@ -135,13 +139,6 @@ def test_switch_defaults_persistence_and_exact_authority(tmp_path):
     assert owner.apply(request)
     assert params.get_bool(key)
     assert not owner.apply(request)
-    if key == KEYS[1]:
-      mute_row = next(row for row in owner.snapshot().rows if row.key == KEYS[2])
-      assert mute_row.available
-      assert owner.apply(FeatureSettingsRequest(KEYS[2], mute_row.source, 'On'))
-      assert params.get_bool(KEYS[2])
-      assert owner.apply(FeatureSettingsRequest(KEYS[2], b'1', 'Off'))
-      assert not params.get_bool(KEYS[2])
     allowed = False
     assert not owner.apply(FeatureSettingsRequest(key, b'1', 'Off'))
     allowed = True
@@ -157,10 +154,7 @@ def test_galaxy_sounds_switches_save_and_reset_with_session_checks(tmp_path):
 
   context = Context()
   gateway = SettingsGateway(params, context)
-  for key, label in zip(KEYS, ('Loud Blindspot Alert', 'Blindspot Alert While Lateral Is Off',
-                               'Mute Blindspot Alert at Standstill'), strict=True):
-    if key == KEYS[2]:
-      params.put_bool(KEYS[1], True, block=True)
+  for key, label in zip(KEYS[:2], ('Loud Blindspot Alert', 'Blindspot Alert While Lateral Is Off'), strict=True):
     page = gateway.page('sounds', 'session', b'generation')
     index, row = next((i, row) for i, row in enumerate(page['rows']) if row['label'] == label)
     assert row['choices'] == ['Off', 'On'] and row['defaultValue'] == 'Off'
@@ -219,7 +213,7 @@ def test_actual_selfdrived_socket_live_setting_publication_and_sound(tmp_path, s
     assert 'carState' not in sd.sm.data
     now = time.monotonic_ns()
 
-    def sample(tick, *, age=0, valid=True, active=False, warning=True, vasm_age=1_000_000, gear="drive"):
+    def sample(tick, *, age=0, valid=True, active=False, warning=True, vasm_age=1_000_000, gear="drive", speed=None):
       nonlocal visual_event
       stamp = now + tick * 10_000_000
       cs = messaging.new_message('carState', valid=valid, logMonoTime=stamp - age)
@@ -237,7 +231,7 @@ def test_actual_selfdrived_socket_live_setting_publication_and_sound(tmp_path, s
       else:
         visual_event = None
       cs.carState.gearShifter = gear
-      cs.carState.vEgo = 32. if active else 8.
+      cs.carState.vEgo = (32. if active else 8.) if speed is None else speed
       control = messaging.new_message('carControl', valid=True, logMonoTime=stamp)
       control.carControl.latActive = active
       device = messaging.new_message('deviceState', valid=True, logMonoTime=stamp)
@@ -289,7 +283,9 @@ def test_actual_selfdrived_socket_live_setting_publication_and_sound(tmp_path, s
       sd.params_thread(stop)
     assert sd.blindspot_alert_settings == (False, True, True)
     sample(25)
-    assert ALERT_TYPE in sd.AM.alerts  # vEgo == 8.0 is above standstill mute threshold
+    assert ALERT_TYPE in sd.AM.alerts
+    sample(25, speed=2.)
+    assert ALERT_TYPE not in sd.AM.alerts
     params.put_bool(KEYS[1], False, block=True)
     params.put_bool(KEYS[2], False, block=True)
     stop.clear()

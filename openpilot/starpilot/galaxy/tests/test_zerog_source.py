@@ -102,12 +102,19 @@ class TestSourceBuild(TestCase):
     name = "opendbc_repo/opendbc/car/torque_data/override.toml"
     a = self.module("one", name, "value = 2\n")
     b = self.module("two", "openpilot/starpilot/car/dodge/model.json", "{}")
+    with self.assertRaisesRegex(ValueError, "experimental"):
+      source.pack_port(self.repo, [a, b], dest, meta, ["DODGE_INTREPID_2003"], True, [])
+    meta.write_text(json.dumps(dict(json.loads(meta.read_bytes()), experimental=True)))
     report = source.pack_port(self.repo, [a, b], dest, meta, ["DODGE_INTREPID_2003"], True, [])
     self.assertEqual(report["files"], 2)
     self.assertEqual((dest / "files" / name).read_text(), "value = 2\n")
     data = json.loads((dest / "module.json").read_bytes())
     self.assertEqual(data["categories"], ["Vehicle Specific"])
     self.assertTrue(data["experimental"])
+    meta.write_text(json.dumps(dict(json.loads(meta.read_bytes()), id="other", experimental=False)))
+    other = self.root / "other"
+    source.pack_port(self.repo, [a, b], other, meta, ["DODGE_INTREPID_2003"], True, [])
+    self.assertIs(json.loads((other / "module.json").read_bytes())["experimental"], False)
     self.assertEqual(data["base"], self.base)
     self.assertEqual(data["port"], {"platforms": ["DODGE_INTREPID_2003"], "firmware": {}, "dashcam": True})
 
@@ -115,7 +122,7 @@ class TestSourceBuild(TestCase):
     a = self.module("one", "custom.capnp", "schema")
     b = self.module("two", "one.py", "value = 4")
     meta = self.root / "details.json"
-    meta.write_text(json.dumps({"id": "port"}))
+    meta.write_text(json.dumps({"id": "port", "experimental": True}))
     dest = self.root / "port"
     with self.assertRaisesRegex(ValueError, "custom.capnp.*one.py"):
       source.pack_port(self.repo, [a, b], dest, meta, ["DODGE_INTREPID_2003"], True, [])

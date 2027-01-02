@@ -29,7 +29,7 @@ static uint64_t gm_bolt_cc_now_ns(void) {
 static void gm_bolt_cc_profile_rx(const CANPacket_t *msg) {
   const uint64_t now = gm_bolt_cc_now_ns();
   // Shared safety revocation remains latched until a physical rearm edge.
-  if (!controls_allowed && gm_bolt_cc_state.armed) {
+  if (!safety.controls_allowed && gm_bolt_cc_state.armed) {
     gm_bolt_cc_state.armed = false;
   }
   if (gm_bolt_cc_receive(&gm_bolt_cc_state, msg->addr, msg->bus, msg->data, GET_LEN(msg), now)) {
@@ -39,20 +39,20 @@ static void gm_bolt_cc_profile_rx(const CANPacket_t *msg) {
           gm_bolt_cc_pscm[i] = msg->data[i];
         }
         const unsigned int torque_raw = (((unsigned int)msg->data[6] & 7U) << 8U) | (unsigned int)msg->data[7];
-        update_sample(&torque_driver, to_signed((int)torque_raw, 11));
+        update_sample(&safety.torque_driver, to_signed((int)torque_raw, 11));
       }
       if (msg->addr == 0x34AU) {
-        vehicle_moving = gm_bolt_cc_state.speed > (0.311F / 3.6F);
+        safety.vehicle_moving = gm_bolt_cc_state.speed > (0.311F / 3.6F);
       }
       if (gm_bolt_cc_stock_only && (msg->addr == 0xC9U)) {
         gm_bolt_cc_stock_main = GET_BIT(msg, 29U);
         if (!gm_bolt_cc_stock_main) { gm_bolt_cc_state.credit = false; }
       }
-      brake_pressed = gm_bolt_cc_state.brake;
-      gas_pressed = gm_bolt_cc_state.gas;
-      regen_braking = gm_bolt_cc_state.regen;
-      cruise_engaged_prev = gm_bolt_cc_state.active;
-      controls_allowed = gm_bolt_cc_state.armed && gm_bolt_cc_state.active;
+      safety.brake_pressed = gm_bolt_cc_state.brake;
+      safety.gas_pressed = gm_bolt_cc_state.gas;
+      safety.regen_braking = gm_bolt_cc_state.regen;
+      safety.cruise_engaged_prev = gm_bolt_cc_state.active;
+      safety.controls_allowed = gm_bolt_cc_state.armed && gm_bolt_cc_state.active;
     }
   }
 }
@@ -219,7 +219,7 @@ static unsigned int gm_bolt_cc_tag(uint16_t word) {
 static bool gm_bolt_cc_selected;
 
 static safety_config gm_bolt_cc_init(uint16_t word) {
-  const unsigned int experience = (unsigned int)alternative_experience;
+  const unsigned int experience = (unsigned int)safety.alternative_experience;
   gm_cancel_remap_enabled = ((experience == GM_ALT_EXP_REMAP_CANCEL_TO_DISTANCE) ||
     (experience == (GM_ALT_EXP_ALWAYS_ON_LATERAL | GM_ALT_EXP_REMAP_CANCEL_TO_DISTANCE))) && gm_cancel_remap_word(word);
   safety_config ret;
@@ -229,7 +229,7 @@ static safety_config gm_bolt_cc_init(uint16_t word) {
     ret = nooutput_init(0U);
   } else {
     gm_hybrid_rejected = ((word & 0xFF00U) == 0xE800U) && ((word > 0xE805U) ||
-      ((alternative_experience != 0) && (alternative_experience != 32)));
+      ((safety.alternative_experience != 0) && (safety.alternative_experience != 32)));
     gm_hybrid_selected = (word >= 0xE800U) && (word <= 0xE805U);
     if (gm_hybrid_selected) {
       gm_bolt_cc_selected = false;

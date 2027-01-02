@@ -68,7 +68,11 @@ def test_nothing_is_learned_from_a_lot_a_crossing_or_another_road(route, trail):
   assert left_road_at(route, trail) is None
 
 
-def test_route_ends_at_a_spot_before_or_past_its_end(route):
+def test_route_ends_at_a_spot_before_or_past_its_end():
+  data = route_data()
+  # Shortening removes a vertex; extending adds a segment beyond the fetched end.
+  data['geometry']['coordinates'].insert(-1, [END - 15 * M, 0.])
+  route = NavigationRoute(data)
   short = ending_at_spot(route, (END - 30 * M, 0.))
   assert short.cumulative[-1] == pytest.approx(1082, abs=1) and short.total_distance == pytest.approx(1082, abs=1)
   assert short.points[-1][0] == pytest.approx(END - 30 * M) and short.preview()[-1]['longitude'] == pytest.approx(END - 30 * M)
@@ -82,7 +86,8 @@ def test_route_ends_at_a_spot_before_or_past_its_end(route):
   longer = ending_at_spot(route, (END + 40 * M, 3 * M))
   assert longer.cumulative[-1] == pytest.approx(1152, abs=1) and longer.points[-1][1] == pytest.approx(0., abs=1e-9)
   assert longer.progress((END, 0.), 5., 90.).instruction['distanceMeters'] == pytest.approx(40, abs=1)
-  assert route.cumulative[-1] == pytest.approx(1112, abs=1) and len(route.points) == 3, 'the fetched route is untouched'
+  assert longer.progress(longer.points[-1], 0.).arrived
+  assert route.cumulative[-1] == pytest.approx(1112, abs=1) and len(route.points) == 4, 'the fetched route is untouched'
 
 
 @pytest.mark.parametrize('spot', [

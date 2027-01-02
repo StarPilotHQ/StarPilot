@@ -18,7 +18,7 @@ from openpilot.starpilot.galaxy.camera_snapshot_worker import capture
 
 class CameraSnapshotTest(unittest.TestCase):
   def setUp(self):
-    for name in ("request", "mark_frame"):
+    for name in ("request", "request_camera", "mark_frame"):
       replacement = patch("openpilot.starpilot.galaxy.camera_request." + name)
       setattr(self, name + "_mock", replacement.start())
       self.addCleanup(replacement.stop)
@@ -87,6 +87,7 @@ class CameraSnapshotTest(unittest.TestCase):
       timestamp_sof = now - 1
       timestamp_eof = now - 1
       frames = 0
+      def is_connected(self): return True
       def connect(self, blocking):
         self.blocking = blocking
         return True
@@ -119,6 +120,7 @@ class CameraSnapshotTest(unittest.TestCase):
           valid = False
           timestamp_sof = timestamp_eof = 0
           def connect(self, blocking): return True
+          def is_connected(self): return True
           def recv(self, timeout_ms, *, fault=fault, frame=frame, now=now):
             now[0] += 100_000_000
             self.timestamp_sof = now[0] - (600_000_000 if fault == 'stale' else 20_000_000)
@@ -137,6 +139,7 @@ class CameraSnapshotTest(unittest.TestCase):
         class Client:
           frames = 0
           def connect(self, blocking): return True
+          def is_connected(self): return True
           def recv(self, timeout_ms, *, now=now, data=data, frame=frame):
             self.frames += 1
             now[0] += 100_000_000
@@ -154,6 +157,7 @@ class CameraSnapshotTest(unittest.TestCase):
     frame = SimpleNamespace(width=4, height=4, stride=4, uv_offset=16, data=np.full(80, 128, dtype=np.uint8))
     class Client:
       def connect(self, blocking): return now[0] >= started + 8_900_000_000
+      def is_connected(self): return True
       def recv(self, timeout_ms):
         now[0] += 100_000_000
         if now[0] < started + 10_500_000_000:
@@ -173,6 +177,7 @@ class CameraSnapshotTest(unittest.TestCase):
     class Client:
       frames = 0
       def connect(self, blocking): return True
+      def is_connected(self): return True
       def recv(self, timeout_ms):
         self.frames += 1
         if self.frames == 1:
@@ -198,6 +203,7 @@ class CameraSnapshotTest(unittest.TestCase):
         class Client:
           frames = 0
           def connect(self, blocking): return True
+          def is_connected(self): return True
           def recv(self, timeout_ms, *, fault=fault, now=now, frame=frame, started=started):
             self.frames += 1
             now[0] += 3_000_000_000 if self.frames == 2 else 100_000_000
@@ -226,6 +232,7 @@ class CameraSnapshotTest(unittest.TestCase):
         frame = SimpleNamespace(width=4, height=4, stride=4, uv_offset=16, data=np.full(80, 128, dtype=np.uint8))
         class Client:
           def connect(self, blocking): return True
+          def is_connected(self): return True
           def recv(self, timeout_ms, *, now=now, frame=frame, late_frame=late_frame):
             now[0] += 100_000_000
             self.timestamp_sof, self.timestamp_eof = now[0] - 20_000_000, now[0] - 10_000_000
@@ -283,6 +290,7 @@ class CameraSnapshotTest(unittest.TestCase):
           timestamp_sof = timestamp_eof = 0
           frame_id = -1
           def connect(self, blocking): return True
+          def is_connected(self): return True
           def recv(self, timeout_ms, *, now=now):
             now[0] += 100_000_000
             self.frame_id += 1
@@ -330,6 +338,7 @@ class CameraSnapshotTest(unittest.TestCase):
           class Client:
             frame_id = 0
             def connect(self, blocking): return True
+            def is_connected(self): return True
             def recv(self, timeout_ms, *, now=now, frame=frame):
               self.frame_id += 1
               now[0] += 100_000_000
@@ -361,6 +370,7 @@ class CameraSnapshotTest(unittest.TestCase):
     class Client:
       frame_id = 0
       def connect(self, blocking): return True
+      def is_connected(self): return True
       def recv(self, timeout_ms):
         self.frame_id += 1
         now[0] += 100_000_000

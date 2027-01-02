@@ -197,8 +197,7 @@ class BlendedLongitudinalController:
       jerk = 3.0 if CC.actuators.longControlState == structs.CarControl.Actuators.LongControlState.pid else 1.0
       use_fca = cp.flags & HyundaiFlags.USE_FCA.value
       if hda2:
-        # SCC12 displays the nominal following gap separately from the measured target.
-        # Use the three stock planner personalities. 204.6 is the factory inactive value.
+        # The cluster needs a reference distance even when the measured lead is absent.
         reference_gap = 204.6
         if (CC.enabled and bars in (1, 2, 3) and CS.out.gearShifter in can.ADRV_0x51_FORWARD_GEARS
             and math.isfinite(CS.adrv_speed) and 0. <= CS.adrv_speed <= 80.):

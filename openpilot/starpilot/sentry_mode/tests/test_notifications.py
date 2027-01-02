@@ -244,7 +244,7 @@ def test_motion_alerts_attach_saved_camera_images(tmp_path):
       assert headers['Content-Type'].startswith('multipart/form-data')
       assert b'name="files[0]"; filename="wide.jpg"' in body and jpgs['wide'] in body
       assert b'name="files[1]"; filename="cabin.jpg"' in body and jpgs['cabin'] in body
-      assert b'Parked motion detected (warning).' in body
+      assert b'Parked motion detected.' in body
     assert b'name="payload_json"' in paths['/discord'][1]
     assert b'name="event"' in paths['/webhook'][1]
   finally:
@@ -306,9 +306,9 @@ def test_missing_saved_images_send_original_text_contract(tmp_path, monkeypatch,
     sent = calls[0]
     assert not sent.get('files')
     if name == 'discord':
-      assert sent['json']['content'] == 'StarPilot Sentry Mode: Parked motion detected (warning).'
+      assert sent['json']['content'] == 'StarPilot Sentry Mode: Parked motion detected.'
     else:
-      assert sent['data']['content'] == 'StarPilot Sentry Mode: Parked motion detected (warning).'
+      assert sent['data']['content'] == 'StarPilot Sentry Mode: Parked motion detected.'
       assert json.loads(sent['data']['event']) == {'eventId': 'a' * 32, 'kind': 'warning', 'systemTimeMs': 1000000}
   finally:
     owner.close()
@@ -458,8 +458,9 @@ def test_alert_toggles_mute_only_their_kind_and_cancel_pending_jobs(tmp_path):
                             transport=lambda *args: sent.append(args[3]['kind']) or 200)
   try:
     configure(owner, 'ntfy')
-    assert owner.snapshot()['alerts'] == {'motion': True, 'battery': True}
-    assert owner.action({'action': 'setAlert', 'alert': 'motion', 'enabled': False})['alerts'] == {'motion': False, 'battery': True}
+    assert owner.snapshot()['alerts'] == {'motion': True, 'approach': True, 'linger': True, 'battery': True}
+    muted = owner.action({'action': 'setAlert', 'alert': 'motion', 'enabled': False})
+    assert muted['alerts'] == {'motion': False, 'approach': True, 'linger': True, 'battery': True}
     events.extend([{'eventId': '1' * 32, 'kind': 'warning', 'wallTimeNs': int(101e9)},
                    {'eventId': '2' * 32, 'kind': 'battery', 'wallTimeNs': int(102e9), 'voltage': 120, 'cutoff': 118}])
     clock[0] = 103.
@@ -507,3 +508,84 @@ def test_unchanged_stored_events_are_not_rescanned(tmp_path, monkeypatch):
     assert owner._events() == [{'scan': 4}] and owner._events() == [{'scan': 5}]
   finally:
     owner.close()
+
+
+def test_person_age_survives_notification_retry(tmp_path):
+  events = [{'eventId': 'a' * 32, 'kind': 'warning', 'wallTimeNs': int(101e9), 'personAgeMs': 3200}]
+  root = tmp_path / 'notifications'
+  owner = NotificationOwner(root, store(), clock=lambda: 100., transport=lambda *args: 503)
+  configure(owner, 'ntfy')
+  owner.store = store(events)
+  owner.clock = lambda: 102.
+  owner.tick()
+  owner.close()
+  reopened = NotificationOwner(root, store(events), clock=lambda: 103.)
+  try:
+    assert reopened.available
+    job, = reopened.state['jobs'].values()
+    assert '3.2 seconds earlier' in notifications.message_text(job)
+  finally:
+    reopened.close()
+
+
+def test_visual_alerts_and_muted_impact(tmp_path):
+  events = [{'eventId': str(i) * 32, 'kind': 'warning', 'trigger': name, 'wallTimeNs': int(101e9)}
+            for i, name in enumerate(('approach', 'linger', 'impact'))]
+  events[-1]['muted'] = True
+  root = tmp_path / 'notifications'
+  owner = NotificationOwner(root, store(), clock=lambda: 100., transport=lambda *args: 503)
+  configure(owner, 'ntfy')
+  owner.store = store(events)
+  owner.clock = lambda: 102.
+  owner.tick()
+  owner.close()
+  reopened = NotificationOwner(root, store(events), clock=lambda: 103.)
+  try:
+    jobs = {job['trigger']: notifications.message_text(job) for job in reopened.state['jobs'].values()}
+    assert set(jobs) == {'approach', 'linger'}
+    assert 'approaching' in jobs['approach'] and '15 seconds' in jobs['linger']
+  finally:
+    reopened.close()
+
+
+def test_visual_alert_reaches_a_relay_that_refuses_detail(tmp_path, monkeypatch):
+  posts = []
+  def post(*args, **kwargs):
+    posts.append(dict(kwargs['json']))
+    return SimpleNamespace(status_code=400 if 'detail' in kwargs['json'] else 200, close=lambda: None)
+  monkeypatch.setattr('openpilot.starpilot.sentry_mode.notifications.requests.post', post)
+  owner = NotificationOwner(tmp_path / 'notifications')
+  try:
+    job = {'eventId': 'a' * 32, 'kind': 'warning', 'created': 1000., 'trigger': 'approach'}
+    subscription = {'token': 't', 'appId': 'com.starpilot.galaxy', 'label': 'Phone'}
+    assert owner._send('appPush', {'url': 'https://relay.example'}, subscription, job, 'key', '') == 200
+    assert 'approaching' in posts[0]['detail'] and posts[1] == {k: v for k, v in posts[0].items() if k != 'detail'}
+  finally:
+    owner.close()
+
+
+def test_person_alerts_have_their_own_switches(tmp_path):
+  clock, sent, events = [100.], [], []
+  root = tmp_path / 'notifications'
+  owner = NotificationOwner(root, store(), clock=lambda: clock[0])
+  try:
+    configure(owner, 'ntfy')
+  finally:
+    owner.close()
+  path = root / 'state.json'
+  saved = json.loads(path.read_bytes())
+  saved['alerts'] = {'motion': {'enabled': False, 'since': 0}, 'battery': {'enabled': True, 'since': 0}}
+  path.write_text(json.dumps(saved))
+  owner = NotificationOwner(root, store(events), clock=lambda: clock[0], transport=lambda *args: sent.append(args[3].get('trigger')) or 200)
+  try:
+    assert owner.snapshot()['alerts'] == {'motion': False, 'approach': False, 'linger': False, 'battery': True}
+    assert owner.action({'action': 'setAlert', 'alert': 'approach', 'enabled': True})['alerts'] == {
+      'motion': False, 'approach': True, 'linger': False, 'battery': True}
+    for i, trigger in enumerate(('linger', 'approach', 'vehicle'), 1):
+      events.append({'eventId': str(i) * 32, 'kind': 'warning', 'trigger': trigger, 'wallTimeNs': int((100 + i) * 1e9)})
+    clock[0] = 105.
+    owner.tick()
+    assert sent == ['approach'] and owner.snapshot()['channels']['ntfy']['pending'] == 0
+  finally:
+    owner.close()
+  NotificationOwner(root, store()).close()

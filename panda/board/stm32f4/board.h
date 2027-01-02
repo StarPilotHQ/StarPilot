@@ -25,6 +25,8 @@ void detect_board_type(void) {
     // Exclude the legacy White, Grey and Uno boards before selecting Black.
     hw_type = HW_TYPE_BLACK_PANDA;
     current_board = &board_black;
+  } else {
+    // Leave unsupported boards unidentified.
   }
 
   // Return A13 to the alt mode to fix SWD

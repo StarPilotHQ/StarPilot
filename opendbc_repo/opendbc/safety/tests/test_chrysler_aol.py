@@ -26,7 +26,9 @@ class TestChryslerAolSafety(unittest.TestCase):
     self.native.set_alternative_experience(experience)
     result = self.native.set_safety_hooks(self.cp.safetyConfigs[0].safetyModel.raw, self.cp.safetyConfigs[0].safetyParam)
     if result != 0:
-      self.assertTrue(self.cp.dashcamOnly)
+      self.assertEqual(candidate, CAR.JEEP_CHEROKEE_5TH_GEN)
+      release_cp = CarInterface.get_params(candidate, gen_empty_fingerprint(), [], False, True, False)
+      self.assertTrue(release_cp.dashcamOnly)
       self.assertEqual(result, -1)  # release excludes an existing debug-only model
     self.native.set_aol_test_heartbeat(True)
     self.now = 0
@@ -253,3 +255,112 @@ class TestChryslerAolSafety(unittest.TestCase):
           self.feed(25, active=False, brake=True)
           self.assertEqual(self.native.aol_get_permission_mask(), 1)
           self.assertFalse(self.native.get_controls_allowed())
+
+  # Consecutive raw CRUISE_BUTTONS frames from a car, 20 ms apart. ACC_Accel is released in
+  # 00f0ec, which still carries the checksum of 04f0, and is pressed again 60 ms later.
+  LOGGED_BUTTONS = ('04c0a6', '04d06b', '04e021', '00f0ec', '0000be', '001073', '042014', '0430d9', '044080', '04504d',
+                    '046007', '0470ca', '0480b5', '049078', '00a01f', '00b0d2', '00c08b', '00d046', '00e00c')
+  BAD_BUTTON = LOGGED_BUTTONS.index('00f0ec')
+
+  def steer_through_buttons(self, buttons, *, report_phase=0, ticks=200, cruise=False):
+    """Steer with permission armed while raw button frames arrive. Returns (tick, torque, allowed) per LKAS command."""
+    self.arm(CAR.CHRYSLER_PACIFICA_2018_HYBRID)
+    self.ci.CC.frame = 202
+    address = self.packer.make_can_msg('CRUISE_BUTTONS', 0, {})[0]
+    lkas_address = create_lkas_command(self.packer, self.cp, 0, True)[0]
+    start = 73
+    reported_permission = True
+    results = []
+    for tick in range(23, start + ticks):
+      self.feed(tick, active=cruise, omit=((0, 'CRUISE_BUTTONS'),))
+      index, odd = divmod(tick - start, 2)
+      if 0 <= index < len(buttons) and not odd:
+        frame = (address, bytes.fromhex(buttons[index]), 0)
+        self.ci.update([(self.now, [frame])])
+        self.native.safety_rx_hook(self.packet(frame))
+      self.native.aol_set_host_request(1)
+      if tick % 10 == report_phase:  # pandaStates is 10 Hz
+        reported_permission = self.native.aol_get_permission_mask() == 1
+      command = structs.CarControl(latActive=reported_permission)
+      command.actuators.torque = 0.05
+      _, frames = self.ci.apply(command.as_reader(), self.now)
+      for frame in frames:
+        if frame[0] == lkas_address:
+          results.append((tick - start, self.ci.CC.apply_torque_last, bool(self.native.safety_tx_hook(self.packet(frame)))))
+    before = [r for r in results if r[0] < 0]
+    self.assertTrue(before[-1][1] > 0 and all(allowed for _, _, allowed in before))
+    return [r for r in results if r[0] >= 0]
+
+  def test_bad_button_checksum_does_not_starve_eps_of_steering_commands(self):
+    for name, buttons, regains in (('pressed again', self.LOGGED_BUTTONS, True),
+                                   ('not pressed again', self.LOGGED_BUTTONS[:self.BAD_BUTTON + 3], False)):
+      # When pandaStates arrives relative to the bad frame decides whether the host ever sees the denial.
+      for report_phase in range(10):
+        with self.subTest(name, report_phase=report_phase):
+          results = self.steer_through_buttons(buttons, report_phase=report_phase)
+          blocked = [tick for tick, _, allowed in results if not allowed]
+          self.assertLessEqual(len(blocked), 1, f"LKAS commands blocked at ticks {blocked}")
+          # Torque comes back only with the panda's permission, and the panda accepts it.
+          self.assertEqual(results[-1][1] > 0, regains)
+          self.assertEqual(self.native.aol_get_permission_mask(), int(regains))
+
+  def test_valid_button_frames_do_not_pause_steering(self):
+    buttons = list(self.LOGGED_BUTTONS)
+    buttons[self.BAD_BUTTON] = '00f0c1'  # same frame with its own checksum
+    results = self.steer_through_buttons(buttons)
+    self.assertTrue(all(torque > 0 and allowed for _, torque, allowed in results), results)
+
+  def test_bad_button_checksum_with_cruise_on_does_not_interrupt_steering(self):
+    for name, buttons in (('pressed again', self.LOGGED_BUTTONS), ('not pressed again', self.LOGGED_BUTTONS[:self.BAD_BUTTON + 3])):
+      for report_phase in range(10):
+        with self.subTest(name, report_phase=report_phase):
+          results = self.steer_through_buttons(buttons, report_phase=report_phase, cruise=True)
+          self.assertTrue(all(torque > 0 and allowed for _, torque, allowed in results), results)
+
+  def test_bad_button_cannot_extend_its_own_window_or_hide_wrong_length(self):
+    for malformed in (False, True):
+      self.arm(CAR.CHRYSLER_PACIFICA_2018_HYBRID)
+      self.feed(23, active=True)
+      self.native.aol_set_host_request(1)
+      self.assertEqual(self.native.aol_get_permission_mask(), 1)
+      bad = bytes.fromhex(self.LOGGED_BUTTONS[self.BAD_BUTTON])
+      for tick in (25, 27):
+        self.feed(tick, active=True, omit=((0, 'CRUISE_BUTTONS'),))
+        self.native.aol_set_host_request(1)
+        self.native.safety_rx_hook(self.packet((0x23B, bad[:2] if malformed else bad, 0)))
+        self.assertEqual(self.native.aol_get_permission_mask(), int(not malformed and tick == 25))
+
+  def test_bad_button_with_cruise_on_never_grants_or_outlives_permission(self):
+    for candidate in CHRYSLER_AOL_CARS:
+      with self.subTest(candidate=candidate):
+        self.arm(candidate)
+        address, data, bus = self.packer.make_can_msg('CRUISE_BUTTONS', 0, {})
+        bad = self.packet((address, data[:-1] + bytes([data[-1] ^ 1]), bus))
+        # Not requested by the host: still no permission.
+        self.feed(23, active=True)
+        self.native.aol_set_host_request(0)
+        self.native.safety_rx_hook(bad)
+        self.assertEqual(self.native.aol_get_permission_mask(), 0)
+        # Cruise on: kept. Main off, out of drive, EPS fault: revoked as before.
+        self.native.aol_set_host_request(1)
+        self.assertEqual(self.native.aol_get_permission_mask(), 1)
+        self.native.safety_rx_hook(bad)
+        self.assertEqual(self.native.aol_get_permission_mask(), 1)
+        self.feed(24, active=False, main=False)
+        self.native.aol_set_host_request(1)
+        self.assertEqual(self.native.aol_get_permission_mask(), 0)
+        for kwargs in ({'gear': 1}, {'temporary': True}):
+          self.arm(candidate)
+          self.feed(23, active=True)
+          self.native.safety_rx_hook(bad)
+          self.feed(24, active=True, **kwargs)
+          self.native.aol_set_host_request(1)
+          self.assertEqual(self.native.aol_get_permission_mask(), 0)
+        # Cruise off again: a later bad frame still revokes.
+        self.arm(candidate)
+        self.feed(23, active=True)
+        self.feed(24, active=False)
+        self.native.aol_set_host_request(1)
+        self.assertEqual(self.native.aol_get_permission_mask(), 1)
+        self.native.safety_rx_hook(bad)
+        self.assertEqual(self.native.aol_get_permission_mask(), 0)

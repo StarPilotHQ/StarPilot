@@ -27,7 +27,7 @@ class SteeringAuthority:
     self.ascm_longitudinal = self.enabled and is_volt_ascm_longitudinal(CP)
     self.ascm_cancel_handshake = self.ascm_longitudinal and volt_ascm_brake_base_word(CP) in (0x4E07, 0xE403)
     self.volt_cc = self.enabled and is_volt_cc_profile(CP)
-    self.paddle_ns = 0
+    self.withdrawal_trigger_ns = 0
     self.cancel_pause_ns = 0
     self.last_emitted_active_ns = 0
     self.min_speed = CP.minSteerSpeed
@@ -84,13 +84,13 @@ class SteeringAuthority:
     # Driver steering resets refusal monitoring, but active requests can still be sent between updates.
     if self.ascm_cancel_handshake:
       self.last_emitted_active_ns = now_ns if active else 0
-    # A brief paddle pull can send one neutral frame before the EPS reports inactive.
+    # A paddle pull or Cancel release can send one neutral frame before the EPS reports inactive.
     # Only extend an actual withdrawal, never interrupt continuous lateral control.
-    if (self.volt_cc and not active and 0 < self.paddle_ns <= now_ns and
-        now_ns - self.paddle_ns <= STEERING_COMMAND_TIMEOUT_NS and self.status == 1 and
+    if (not active and not self.cancel_pause_ns and 0 < self.withdrawal_trigger_ns <= now_ns and
+        now_ns - self.withdrawal_trigger_ns <= STEERING_COMMAND_TIMEOUT_NS and self.status == 1 and
         0 < self.status_ns <= now_ns and now_ns - self.status_ns <= EPS_STATUS_TIMEOUT_NS):
       self.cancel_pause_ns = now_ns
-      self.paddle_ns = 0
+      self.withdrawal_trigger_ns = 0
     if not active and self.command_active:
       self.neutral_since_ns = now_ns
     if active:
@@ -139,11 +139,15 @@ class SteeringAuthority:
     pedal_fresh = (CS.brakePressed and (main_fresh or fresh(0xBE)) or
                    CS.regenBraking and fresh(0xBD))
     if self.volt_cc and healthy and CS.regenBraking and fresh(0xBD) and self.command_active:
-      self.paddle_ns = now_ns
+      self.withdrawal_trigger_ns = now_ns
     cancel = buttons_fresh and any(b.type == ButtonType.cancel and b.pressed for b in CS.buttonEvents)
-    if (self.ascm_cancel_handshake and healthy and cancel and not self.latched and
+    if (self.ascm_cancel_handshake and healthy and buttons_fresh and not self.latched and
         0 < self.last_emitted_active_ns <= now_ns and now_ns - self.last_emitted_active_ns <= STEERING_COMMAND_TIMEOUT_NS):
-      self.cancel_pause_ns = now_ns
+      if cancel:
+        self.cancel_pause_ns = now_ns
+      elif not self.cancel_pause_ns and any(b.type == ButtonType.cancel and not b.pressed for b in CS.buttonEvents):
+        # The press handoff may already be complete when release briefly withdraws AOL.
+        self.withdrawal_trigger_ns = now_ns
     if self.cancel_pause_ns and (now_ns - self.cancel_pause_ns >= EPS_STATUS_TIMEOUT_NS or
                                  self.status == 0 and self.cancel_pause_ns < self.status_ns <= now_ns):
       self.cancel_pause_ns = 0

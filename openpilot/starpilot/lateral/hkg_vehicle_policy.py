@@ -87,6 +87,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     self.ev6_curve_relief = 0.
     self.ev6_tracking_active = False
     self.ev6_tracking_trim = FirstOrderFilter(0., .08, parent.dt) if ev6_hda1 else None
+    self.ev6_low_speed_trim = FirstOrderFilter(0., .12, parent.dt) if ev6_hda1 else None
     self.ev6_road_path = FirstOrderFilter(0., .06, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_path = FirstOrderFilter(0., .40, parent.dt, initialized=False) if ev6_hda1 else None
     self.ev6_hda1_weight = 0.
@@ -144,7 +145,7 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
     if self.ev6_hda1_path is not None and (not active or curvature_limited or self.steering_pressed or
                                          self.previous_pressed or cs.leftBlinker or cs.rightBlinker):
       self.ev6_hda1_path.initialized = self.ev6_road_path.initialized = False
-      self.ev6_tracking_trim.x = 0.
+      self.ev6_tracking_trim.x = self.ev6_low_speed_trim.x = 0.
       self.ev6_curve_relief = 0.
     elif self.ev6_hda1_path is not None:
       self.ev6_hda1_weight = 1.
@@ -410,6 +411,17 @@ class HKGVehicleTorquePolicy(HKGShapedTorquePolicy):
           scale *= 1. - self.ev6_curve_relief
         else:
           self.ev6_curve_relief = 0.
+      if self.ev6_low_speed_trim is not None:
+        # Release residual torque opposing a shallow correction as speed changes.
+        if self.ev6_curve_active and self.ev6_tracking_active and speed < 22.35:
+          demand = max(abs(setpoint), abs(self.future_lateral_accel))
+          weight = min(1., (.40 - demand) / .22, (.012 - abs(self.requested_curvature)) / .008, (22.35 - speed) / 4.)
+          error = setpoint - measurement
+          trim = self.ev6_low_speed_trim.update(max(-.035, min(.035, .25 * error)))
+          if weight > 0. and value * error < 0. and trim * error > 0.:
+            scale *= 1. - weight * min(.35, min(abs(trim), .45 * abs(error)) / abs(value))
+        else:
+          self.ev6_low_speed_trim.x = 0.
       if self.ev6_hda2 and 7.5 < speed < 23.0 and not (self.steering_pressed or self.previous_pressed):
         speed_weight = np.interp(speed, (7.5, 10.5, 16.0, 23.0), (0.0, 1.0, 1.0, 0.0))
         demand = max(abs(setpoint), abs(self.future_lateral_accel))

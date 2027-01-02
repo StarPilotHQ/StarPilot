@@ -5,6 +5,7 @@ from openpilot.starpilot.favorites import actions as favorite_actions
 from openpilot.starpilot.favorites.actions import SET_SPEED, mapped_actions, saved_navigation_actions
 from openpilot.starpilot.favorites.layout_actions import layout_actions
 from openpilot.starpilot.favorites.owner import FavoritesOwner
+from openpilot.starpilot.favorites.zerog_shortcuts import shortcuts
 from openpilot.starpilot.galaxy.settings import ALPHA_LONG_NOTICE, SettingsGateway
 from openpilot.starpilot.navigation.owner import NavigationOwner
 
@@ -52,6 +53,7 @@ class FavoritesGateway:
     profile = "compact" if HARDWARE.get_device_type() == "mici" else "large"
     actions.update(layout_actions(self.settings.params, profile, lambda: False))
     actions.update(saved_navigation_actions(self.navigation, lambda: False))
+    actions.update(shortcuts())
     return actions
 
   def snapshot(self):

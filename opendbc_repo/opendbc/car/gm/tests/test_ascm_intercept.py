@@ -141,6 +141,28 @@ class TestAscmIntercept(unittest.TestCase):
         self.assertEqual(authority.latched, not recovered)
         self.assertEqual(authority.seen_active, recovered)
 
+  def test_volt_ascm_cancel_release_after_eps_already_reacquired(self):
+    from opendbc.car.gm.tests.test_volt_transitions import volt_ascm_pedal_params
+
+    for cp in (params(CAR.CHEVROLET_VOLT_ASCM, accelerator=False, sascm=True, radar=True, alpha=True),
+               volt_ascm_pedal_params(be=False, sascm=True)):
+      for outcome in ('continuous', 'recovered', 'refused'):
+        with self.subTest(word=cp.safetyConfigs[0].safetyParam, outcome=outcome):
+          ci, packer = CarInterface(cp), CANPacker(DBC[cp.carFingerprint][Bus.pt])
+          authority = ci.CS.steering_authority
+          for tick in range(110):
+            # Cancel press completes its own handoff before release withdraws one steering frame.
+            active = outcome == 'continuous' or not 54 <= tick < 58
+            inactive = 40 <= tick < 50 or (tick >= 70 and (outcome == 'refused' or outcome == 'recovered' and tick < 80))
+            cs = self.authority_frame(ci, packer, tick, status=int(not inactive), active=active,
+                                      button=CruiseButtons.CANCEL if 30 <= tick < 54 else CruiseButtons.UNPRESS)
+            if 58 <= tick < 70:
+              self.assertEqual(bool(authority.cancel_pause_ns), outcome != 'continuous', tick)
+            if tick >= 70:
+              self.assertFalse(authority.cancel_pause_ns)
+          self.assertEqual(cs.steerFaultTemporary, outcome == 'refused')
+          self.assertEqual(authority.latched, outcome == 'refused')
+
   def test_volt_steering_loss_requires_driver_rearm(self):
     for reset in ('regen', 'brake', 'cancel', 'set', 'main'):
       with self.subTest(reset=reset):

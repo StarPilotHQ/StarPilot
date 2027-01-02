@@ -140,7 +140,8 @@ class TestActualSettingsOwners(unittest.TestCase):
     result = settings.collect_settings(SecretTrap(self.params), None, profile=Profile.COMPACT)
     self.assertTrue(result["setting_pip_PIPPreviewShowOnBlinker"])
     self.assertTrue(result["setting_sentry_sentry_enabled"])
-    self.assertEqual(result["setting_sentry_sentry_sensitivity"], .123)
+    self.assertEqual(result["setting_sentry_sentry_sensitivity"], 5)  # the 1-10 level Galaxy shows
+    self.assertFalse(any("wifi" in key for key in result if "sentry" in key))
     self.assertEqual(result["setting_sentry_sentry_warning"], 2.5)
     self.assertEqual(result["setting_vasm_vasm_confidence"], .96)
     self.assertEqual(result["setting_vasm_vasm_smooth"], .3)

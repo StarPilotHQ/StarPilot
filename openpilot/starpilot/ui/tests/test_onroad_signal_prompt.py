@@ -240,7 +240,7 @@ def test_suggestions_follow_their_switches(settings, turn, lane):
   assert placed_road('autoLeft', **settings).shown_signal_prompt(Profile.LARGE) is not None
 
 
-@pytest.mark.parametrize('size,box', [('medium', (320, 160)), ('small', (240, 120))])
+@pytest.mark.parametrize('size,box', [('medium', (280, 140)), ('small', (220, 110))])
 def test_card_draws_at_its_saved_place_and_leaves_the_road_usable(size, box):
   renderer, current = view(), placed_road('autoRight', size=size, x=40, y=50)
   with patch('openpilot.starpilot.ui.onroad_navigation.rl', Vector2=rl.Vector2, Color=rl.Color, Rectangle=rl.Rectangle) as draw, \
@@ -265,7 +265,7 @@ def test_large_card_keeps_its_center_when_the_sidebar_closes():
   assert [call.args[0] for call in placed.rl_translatef.call_args_list] == [570, 720]
 
 
-def test_saved_layouts_gain_the_full_screen_suggestion_behind_other_widgets():
+def test_saved_layouts_gain_the_full_screen_suggestion_above_the_turn_card():
   older = default_document()
   older['widgetOrder'] = {profile: [key for key in DEFAULT_WIDGET_ORDER[profile] if key != 'signal_prompt'] for profile in older['layouts']}
   for layout in older['layouts'].values():
@@ -273,7 +273,9 @@ def test_saved_layouts_gain_the_full_screen_suggestion_behind_other_widgets():
   result = validate_document(older)
   for profile, layout in result['layouts'].items():
     assert layout['signal_prompt'] == PROFILES[profile]['widgets']['signal_prompt']['default']
-    assert layout['signal_prompt']['size'] == 'full' and result['widgetOrder'][profile][0] == 'signal_prompt'
+    assert layout['signal_prompt']['size'] == 'full' and 'signal_prompt' in result['widgetOrder'][profile]
+    order = result['widgetOrder'][profile]
+    assert order.index('signal_prompt') == order.index('nav_card') + 1
 
 
 @pytest.mark.parametrize('field,bad', [('turns', 1), ('chime', None), ('size', 'huge'), ('x', 400)])
@@ -292,3 +294,13 @@ def test_suggestion_never_blocks_road_cards(profile, bounds):
   for key, widget in document['layouts'][str(profile)].items():
     widget['enabled'] = key == 'signal_prompt'
   assert road_clear(replace(current, customization=document, viewport_width=1860), profile, bounds)
+
+
+def test_card_draws_in_its_saved_layer():
+  renderer, current = view(), placed_road('autoRight', size='small')
+  current.customization['widgetOrder'] = {'compact': ['signal_prompt', 'nav_card']}
+  with patch('openpilot.starpilot.ui.onroad.render_signal_prompt') as draw, patch('openpilot.starpilot.ui.onroad.rl'):
+    renderer.render(current)
+    draw.assert_not_called()
+    renderer._signal_prompt(current)
+    draw.assert_called_once()

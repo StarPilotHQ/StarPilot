@@ -9,6 +9,8 @@ import time
 
 TTL_NS = 27_000_000_000
 FRAME_TTL_NS = 5_000_000_000
+# Outlasts short gaps between views, because switching cameras restarts camerad.
+CAMERA_TTL_NS = 60_000_000_000
 
 
 def boot_ns():
@@ -76,6 +78,19 @@ def requested(clock=boot_ns, path=None):
     return False
 
 
+def request_camera(camera, clock=boot_ns, path=None):
+  """Keep a camera that parked Sentry would otherwise turn off."""
+  if camera in ('cabin', 'narrow'):
+    _write(path or _path('camera-' + camera), clock() + CAMERA_TTL_NS)
+
+
+def camera_wanted(camera, clock=boot_ns, path=None):
+  try:
+    return 0 < _read(path or _path('camera-' + camera)) - clock() <= CAMERA_TTL_NS
+  except (OSError, ValueError):
+    return False
+
+
 def mark_frame(clock=boot_ns, path=None):
   _write(path or _path('cabin-frame'), clock())
 
@@ -85,3 +100,15 @@ def frame_available(clock=boot_ns, path=None):
     return 0 <= clock() - _read(path or _path('cabin-frame')) <= FRAME_TTL_NS
   except (OSError, ValueError):
     return False
+
+
+def sentry_lease(active):
+  path = _path('sentry-video')
+  if active:
+    _write(path, boot_ns() + 3_000_000_000)
+  else:
+    path.unlink(missing_ok=True)
+
+
+def sentry_requested():
+  return requested(path=_path('sentry-video'))

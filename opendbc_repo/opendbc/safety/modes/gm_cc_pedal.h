@@ -55,7 +55,7 @@ static bool gm_cc_pedal_volt_current(void) {
       current &= ((gm_cc_pedal_volt_seen & (1U << i)) != 0U) && (safety_get_ts_elapsed(now, gm_cc_pedal_volt_us[i]) <= limits[i]);
     }
   }
-  return current && !safety_rx_checks_invalid && !relay_malfunction;
+  return current && !safety.safety_rx_checks_invalid && !safety.relay_malfunction;
 }
 // Silverado owns four complete selectors; it shares only the checked pedal codec.
 static bool gm_cc_pedal_silverado = false;
@@ -116,7 +116,7 @@ static bool gm_cc_pedal_silverado_current(void) {
   for (uint8_t i = 0U; i < 8U; i++) {
     current &= safety_get_ts_elapsed(now, gm_cc_pedal_silverado_us[i]) <= limits[i];
   }
-  return current && gm_cc_pedal_sensor_valid && !safety_rx_checks_invalid && !relay_malfunction;
+  return current && gm_cc_pedal_sensor_valid && !safety.safety_rx_checks_invalid && !safety.relay_malfunction;
 }
 
 static bool gm_cc_pedal_current(void) {
@@ -126,7 +126,7 @@ static bool gm_cc_pedal_current(void) {
          (safety_get_ts_elapsed(now, gm_cc_pedal_main_us) <= 300000U) &&
          (safety_get_ts_elapsed(now, gm_cc_pedal_gear_us) <= (gm_cc_pedal_volt ? 1000000U : (gm_cc_pedal_silverado ? 300000U : 100000U))) &&
          (!gm_cc_pedal_silverado || gm_cc_pedal_silverado_current()) &&
-         !safety_rx_checks_invalid && !relay_malfunction;
+         !safety.safety_rx_checks_invalid && !safety.relay_malfunction;
 }
 
 static void gm_cc_pedal_rx(const CANPacket_t *msg) {
@@ -170,23 +170,23 @@ static void gm_cc_pedal_rx(const CANPacket_t *msg) {
       } else {
         gm_cc_pedal_sensor_gas = ((track1 + track2) / 2) > 595;
       }
-      if (!gm_cc_pedal_sensor_valid && !gm_cc_pedal_volt_stock) { controls_allowed = false; }
+      if (!gm_cc_pedal_sensor_valid && !gm_cc_pedal_volt_stock) { safety.controls_allowed = false; }
     } else if ((msg->addr == 0x3D1U) && (GET_LEN(msg) == 8U)) {
       gm_cc_pedal_stock_active = GET_BIT(msg, 39U);
       gm_cc_pedal_stock_us = now;
-      cruise_engaged_prev = gm_cc_pedal_stock_active;
+      safety.cruise_engaged_prev = gm_cc_pedal_stock_active;
       if (!gm_cc_pedal_stock_active && (!gm_cc_pedal_stock_only || gm_cc_pedal_ordinary_stock)) {
         gm_cc_pedal_cancel_credit = false;
       }
     } else if ((msg->addr == 0xC9U) && (GET_LEN(msg) == 8U)) {
       gm_cc_pedal_main = GET_BIT(msg, 29U);
       gm_cc_pedal_main_us = now;
-      if (!gm_cc_pedal_main) { controls_allowed = false; }
+      if (!gm_cc_pedal_main) { safety.controls_allowed = false; }
     } else if ((msg->addr == 0x1F5U) && (GET_LEN(msg) == 8U)) {
       const uint8_t gear = msg->data[3] & 0xFU;
       gm_cc_pedal_forward = ((gear == 4U) || (gear == 6U)) && !GET_BIT(msg, 41U);
       gm_cc_pedal_gear_us = now;
-      if (!gm_cc_pedal_forward && !gm_cc_pedal_volt_stock) { controls_allowed = false; }
+      if (!gm_cc_pedal_forward && !gm_cc_pedal_volt_stock) { safety.controls_allowed = false; }
     } else if ((msg->addr == 0x1E1U) && (GET_LEN(msg) == 7U)) {
       const uint8_t counter = msg->data[4] & 0x3U;
       const uint16_t checksum = 0xFFU + (counter * 0x4EFU);
@@ -211,8 +211,8 @@ static void gm_cc_pedal_rx(const CANPacket_t *msg) {
     } else {
       // Only exact selected PT sources change this owner state.
     }
-    if (!gm_cc_pedal_volt_stock) { gas_pressed = gm_cc_pedal_sensor_gas; }
-    if (!gm_cc_pedal_main || (!gm_cc_pedal_volt_stock && (!gm_cc_pedal_forward || !gm_cc_pedal_sensor_valid))) { controls_allowed = false; }
+    if (!gm_cc_pedal_volt_stock) { safety.gas_pressed = gm_cc_pedal_sensor_gas; }
+    if (!gm_cc_pedal_main || (!gm_cc_pedal_volt_stock && (!gm_cc_pedal_forward || !gm_cc_pedal_sensor_valid))) { safety.controls_allowed = false; }
   }
 }
 
@@ -240,7 +240,7 @@ static bool gm_cc_pedal_tx(const CANPacket_t *msg) {
     const uint8_t counter = msg->data[4] & 0xFU;
     const bool enabled = GET_BIT(msg, 39U);
     const bool inactive = !enabled && (track1 == 0) && (track2 == 0);
-    const bool active = enabled && gm_cc_pedal_current() && get_longitudinal_allowed() && !brake_pressed_prev && (!gm_cc_pedal_volt || (!gm_cc_pedal_volt_regen && !gm_cc_pedal_sensor_gas)) &&
+    const bool active = enabled && gm_cc_pedal_current() && get_longitudinal_allowed() && !safety.brake_pressed_prev && (!gm_cc_pedal_volt || (!gm_cc_pedal_volt_regen && !gm_cc_pedal_sensor_gas)) &&
       gm_cc_pedal_tracks_valid(track1, track2);
     allowed = !gm_cc_pedal_stock_only && (inactive || active) && ((msg->data[4] & 0x70U) == 0U) && (counter < 4U) &&
       (gm_pedal_crc(msg) == msg->data[5]) &&
@@ -255,7 +255,7 @@ static bool gm_cc_pedal_tx(const CANPacket_t *msg) {
       (gm_cc_pedal_button_counter + 1U) % 4U;
     const uint16_t checksum = 0xFFU + (counter * 0x4EFU) - (5U << 4);
     allowed = gm_cc_pedal_main && ((gm_cc_pedal_stock_only && !gm_cc_pedal_ordinary_stock && !gm_cc_pedal_volt_stock) || gm_cc_pedal_stock_active) &&
-      gm_cc_pedal_cancel_credit && (!gm_cc_pedal_ordinary_stock || !safety_rx_checks_invalid) &&
+      gm_cc_pedal_cancel_credit && (!gm_cc_pedal_ordinary_stock || !safety.safety_rx_checks_invalid) &&
       (!gm_cc_pedal_silverado || gm_cc_pedal_silverado_current()) &&
       (!gm_cc_pedal_volt || gm_cc_pedal_volt_current()) &&
       (safety_get_ts_elapsed(now, gm_cc_pedal_main_us) <= 300000U) &&

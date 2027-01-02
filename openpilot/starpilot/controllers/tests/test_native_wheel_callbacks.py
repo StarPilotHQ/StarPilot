@@ -133,6 +133,53 @@ def test_actual_native_traffic_and_coast_callbacks_emit_owner_requests(native_se
     'trafficModeToggle', 'forceCoastToggle']
 
 
+def test_wheel_runs_only_the_assigned_zerog_shortcut(native_session, tmp_path, monkeypatch):
+  import json
+  from unittest.mock import Mock
+  from openpilot.starpilot.favorites.zerog_shortcuts import shortcuts
+  from openpilot.starpilot.galaxy import zerog_panels as panels
+  from openpilot.starpilot.galaxy.tests.test_zerog_extensions import SLOT, package, shortcut_module
+  from openpilot.starpilot.software import zerog_services as svc
+
+  runtime, session, ui, _, _ = native_session
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(panels, "ROOT", tmp_path)
+  monkeypatch.setattr(svc, "current", lambda: tmp_path)
+  item = package(shortcut_module(), {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  item["consent"] = item["manifest"]
+  state = {"installed": [item], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}
+  def save():
+    (tmp_path / "state.json").write_text(json.dumps(state))
+  save()
+  key, = shortcuts()
+  assert shortcuts()[key].section == "ZeroG" and not shortcuts()[key].available
+  worker = svc.Service(item, tmp_path, tmp_path)
+  worker.child, worker.link = Mock(), Mock()
+  worker.send({}, True, time.monotonic(), drive_id=DRIVE)
+  owner = session.favorites_owner = FavoritesOwner(ui.params, lambda: session._resolve_favorite_actions({key}), lambda: True)
+  assert owner.configure_index(0, key, owner.snapshot().revision, show_onroad=False)
+  ui.params.put("DistanceButtonControl", 11, block=True)
+  publisher = Publisher()
+  WheelPublisher(ui.params).publish((("DistanceButtonControl", 11),), ui.CP, publisher, now_ns=NOW, drive_id=DRIVE,
+                                    source_car_ns=NOW, source_control_ns=NOW)
+  queue = [messaging.log_from_bytes(publisher.events[-1][1])] * 2
+  monkeypatch.setattr(runtime.messaging, "recv_one_or_none", lambda _: queue.pop(0) if queue else None)
+  session._poll_wheel(NOW)
+  worker.send({}, True, time.monotonic(), drive_id=DRIVE)
+  worker.link.send.assert_called_once_with(svc.encode({"shortcut": {"id": "ping"}}))
+  assert not worker.path.with_suffix(".shortcut").exists()
+  stale = owner.snapshot().slots[0].request
+  item["manifest"] = item["consent"] = "f" * 64
+  save()
+  assert key in shortcuts() and not owner.invoke(stale).success
+  item["source"] = "other"
+  save()
+  assert key not in shortcuts()
+  item["enabled"] = False
+  save()
+  assert not shortcuts()
+
+
 def test_generic_wheel_quick_select_starts_saved_navigation(native_session, tmp_path, monkeypatch):
   from openpilot.starpilot.favorites.actions import NAVIGATE_TO
   from openpilot.starpilot.navigation.owner import NavigationOwner

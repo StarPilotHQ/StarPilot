@@ -488,7 +488,7 @@ for (const subtitle of ["Off: Motion monitoring is disabled.", "Not armed: Batte
 }
 const armingStatus = sentryMonitorStatus({ subtitle: "Arming · 82s: Monitoring begins after 90 seconds parked." })
 assert.equal(armingStatus.tone, "warning")
-assert.equal(armingStatus.label, "Arming")
+assert.equal(armingStatus.label, "Arming · 82s")
 const armedStatus = { subtitle: "Monitoring motion: Watching for movement while parked." }
 assert.equal(sentryMonitorStatus(armedStatus).label, "Armed")
 assert.equal(sentryMonitorStatus(armedStatus, "Connection lost").label, "Status unavailable")
@@ -647,4 +647,30 @@ for (const page of ["aggressive", "standard", "relaxed"]) {
   await reply(3, { page: 'lane', title: 'Lane', rows: [], view: 'b' })
   assert.equal(feed.data.view, 'b')
   feed.stop()
+}
+
+// Sentry opens on the two primary switches. Grouping must preserve the device's edit indices.
+{
+  const rows = ['enabled', 'live', 'sensitivity', 'warning', 'person_score', 'growth', 'duration', 'vehicle_score',
+    'vehicle_growth', 'obstruction_delay', 'threshold', 'vehicle', 'obstruction', 'cabin', 'approach', 'linger', 'impact']
+    .map(key => ({ id: 'sentry:' + key, available: true, value: 'On' }))
+  const view = { state: { data: { page: 'sentry', rows }, openCards: null }, initialPage: 'sentry', activeSection: {} }
+  view.visibleRows = SettingsPage.computed.visibleRows.call(view)
+  const groups = () => SettingsPage.computed.rowCards.call(view)
+  assert.deepEqual(groups().filter(card => card.open).map(card => card.title), ['Parked monitoring', 'Enhanced Sentry'])
+  assert.deepEqual(groups().flatMap(card => card.entries.map(entry => entry.index)).sort((a, b) => a - b), rows.map((_, i) => i))
+  view.state.openCards = ['group:people']
+  assert.deepEqual(groups().filter(card => card.open).map(card => card.title), ['Parked monitoring', 'Enhanced Sentry', 'People'])
+  assert.deepEqual(groups().find(card => card.title === 'People').entries.map(entry => entry.index), [14, 15, 4, 5, 6])
+  const panels = () => SettingsPage.computed.settingsPanels.call({ state: view.state, rowCards: groups() })
+    .filter(panel => panel.visible).map(panel => panel.sections.map(section => section.key))
+  // Movement settings sit under Enhanced Sentry while it is on.
+  const basic = ['group:monitor', 'group:motion']
+  assert.deepEqual(panels(), [['group:monitor'], ['group:enhanced', 'group:people', 'group:vehicles', 'group:movement', 'group:recording']])
+  rows[1].value = 'Off'
+  view.visibleRows = SettingsPage.computed.visibleRows.call(view)
+  assert.deepEqual(panels(), [basic, ['group:enhanced']])
+  rows[0].value = 'Off'
+  view.visibleRows = SettingsPage.computed.visibleRows.call(view)
+  assert.deepEqual(panels(), [['group:monitor']])
 }

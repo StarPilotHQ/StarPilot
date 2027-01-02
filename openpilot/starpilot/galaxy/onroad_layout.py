@@ -9,7 +9,7 @@ from openpilot.starpilot.ui.appearance_owner import AppearanceOwner
 from openpilot.starpilot.ui.appearance_preferences import read_lead_info
 from openpilot.starpilot.ui.feature_settings_state import FeatureSettingsRequest
 from openpilot.starpilot.ui.onroad_customization import (
-  MAX_BYTES, PARAM_KEY, customization_metadata, decode_document, default_document, validate_document,
+  MAX_BYTES, PARAM_KEY, customization_metadata, decode_document, default_document, road_card_widget, validate_document,
 )
 from openpilot.starpilot.ui.presentation import Profile
 from openpilot.starpilot.ui.wheel_rotation import read_rotation, take_rotation, write_rotation
@@ -29,11 +29,57 @@ class LayoutChanged(Exception):
   pass
 
 
-def _revision(raw: bytes | None, rows=(), rotation: bytes | None = None) -> str:
+def _road_cards():
+  from openpilot.starpilot.galaxy import zerog_panels
+  try:
+    return zerog_panels.road_cards()
+  except (OSError, ValueError, TypeError, KeyError, AttributeError):
+    # A damaged module must not lock the user out of the layout editor.
+    return {}
+
+
+def add_road_cards(name, profile, layout, defaults, order, cards, *, viewport=None):
+  for key in layout.keys() - profile["widgets"].keys() - cards.keys():
+    del layout[key]
+    if order is not None:
+      order.remove(key)
+  for key, card in cards.items():
+    widget = road_card_widget(name, card["side"], card, viewport=viewport)
+    profile["widgets"][key] = {**widget, **card, "colors": {}}
+    defaults[key] = widget["default"].copy()
+    saved = layout.get(key, {})
+    # Keep position and visibility across upgrades from fixed cards or changes of shape.
+    placed = layout[key] = {field: saved.get(field, value) for field, value in defaults[key].items()}
+    bounds = widget.get("bounds", profile["bounds"])
+    for axis, extent in (("x", "width"), ("y", "height")):
+      size = placed.get("size", placed.get(extent))
+      placed[axis] = min(placed[axis], bounds[axis] + bounds[extent] - size)
+    for stack in (profile["widgetOrder"], order):
+      if stack is not None and key not in stack:
+        stack.insert(stack.index("car_exit") if viewport else len(stack), key)
+
+
+def validate_road_cards(layout, cards):
+  if ({key for key in layout if key.startswith("zerog_")} != cards.keys() or
+      any(("size" in layout[key]) != (card.get("shape") == "round") for key, card in cards.items())):
+    raise ValueError("Invalid ZeroG road cards")
+
+
+def retain_road_cards(layout, order, previous, cards):
+  dormant = [key for key in previous if key.startswith("zerog_") and key not in cards]
+  for key in dormant[:2 - len(cards)]:
+    layout[key] = previous[key]
+    if order is not None:
+      order.insert(order.index("car_exit") if "car_exit" in order else len(order), key)
+
+
+def _revision(raw: bytes | None, rows=(), rotation: bytes | None = None, cards=None) -> str:
   digest = hashlib.sha256(b"\x00" if raw is None else b"\x01" + raw)
   digest.update(b"\x00" if rotation is None else b"\x01" + rotation)
   for row in rows:
     digest.update(repr((row.key, row.source, row.related_source, row.dependencies)).encode())
+  if cards:
+    digest.update(json.dumps(cards, sort_keys=True).encode())
   return digest.hexdigest()
 
 
@@ -77,7 +123,11 @@ class OnroadLayoutOwner:
     metadata = customization_metadata()
     for profile in metadata["profiles"].values():
       profile["widgets"]["rear_fog"]["hidden"] = main_bus(self.vehicle_params()) is None
-    return {"document": document, "defaults": default_document(), "revision": _revision(raw, rows, rotation),
+    cards = _road_cards()
+    defaults = default_document()
+    for name, profile in metadata["profiles"].items():
+      add_road_cards(name, profile, document["layouts"][name], defaults["layouts"][name], document.get("widgetOrder", {}).get(name), cards)
+    return {"document": document, "defaults": defaults, "revision": _revision(raw, rows, rotation, cards),
             "metadata": metadata, "editable": readable and rotation_readable and parked, "valid": valid,
             "activeProfile": None, "display": display, "failed": []}
 
@@ -95,15 +145,29 @@ class OnroadLayoutOwner:
       raise ValueError("Invalid display preferences")
     document = validate_document(document)
     rotate = take_rotation(document)
-    encoded = json.dumps(document, separators=(",", ":"), allow_nan=False).encode()
-    if len(encoded) > MAX_BYTES:
-      raise ValueError("Layout is too large")
     source, readable = read_saved(self.params, PARAM_KEY, MAX_BYTES)
     rotation, rotation_readable = read_rotation(self.params)
     if not readable or not rotation_readable:
       raise OSError("Saved layout is unavailable")
-    if payload["revision"] != _revision(source, tuple(rows.values()), rotation):
+    cards = _road_cards()
+    if payload["revision"] != _revision(source, tuple(rows.values()), rotation, cards):
       raise LayoutChanged("Saved layout changed; reload before saving")
+    for layout in document["layouts"].values():
+      validate_road_cards(layout, cards)
+
+    # Keep disabled cards' positions until an active card needs the space.
+    if source and b'"zerog_' in source and len(cards) < 2:
+      try:
+        previous = decode_document(source)
+      except (ValueError, TypeError, UnicodeError, RecursionError):
+        previous = None
+      if previous:
+        for name, layout in document["layouts"].items():
+          retain_road_cards(layout, document.get("widgetOrder", {}).get(name), previous["layouts"][name], cards)
+    encoded = json.dumps(document, separators=(",", ":"), allow_nan=False).encode()
+    if len(encoded) > MAX_BYTES:
+      raise ValueError("Layout is too large")
+
     def authorized():
       return session_valid() and self.parked()
 

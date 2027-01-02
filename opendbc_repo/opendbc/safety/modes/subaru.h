@@ -81,7 +81,6 @@
   {.msg = {{MSG_SUBARU_ES_Status,       SUBARU_ALT_BUS,  8, 20U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}}, \
   {.msg = {{MSG_SUBARU_ES_DashStatus,   SUBARU_CAM_BUS,  8, 10U,  .max_counter = 15U, .ignore_quality_flag = true}, { 0 }, { 0 }}},  \
 
-static bool subaru_gen2 = false;
 static bool subaru_forester_angle = false;
 static bool subaru_d_platform = false;
 static bool subaru_lkas_angle = false;
@@ -107,14 +106,14 @@ static uint32_t subaru_compute_checksum(const CANPacket_t *msg) {
 }
 
 static void subaru_rx_hook(const CANPacket_t *msg) {
-  const unsigned int alt_main_bus = subaru_gen2 ? SUBARU_ALT_BUS : SUBARU_MAIN_BUS;
+  const unsigned int alt_main_bus = safety_setup.subaru_gen2 ? SUBARU_ALT_BUS : SUBARU_MAIN_BUS;
 
   if (msg_matches(msg, MSG_SUBARU_Steering_Torque, SUBARU_MAIN_BUS)) {
     subaru_software_fault = GET_BIT(msg, 12U) || GET_BIT(msg, 29U);
     int torque_driver_new;
     torque_driver_new = ((GET_BYTES_LE(msg, 0, 4) >> 16) & 0x7FFU);
     torque_driver_new = -1 * to_signed(torque_driver_new, 11);
-    update_sample(&torque_driver, torque_driver_new);
+    update_sample(&safety.torque_driver, torque_driver_new);
     if (subaru_aol_enabled) {
       subaru_aol_permanent = GET_BIT(msg, 12U);
       subaru_aol_temporary = GET_BIT(msg, 29U);
@@ -127,7 +126,7 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
   if (subaru_lkas_angle && (msg->addr == MSG_SUBARU_Steering_2) && (msg->bus == SUBARU_MAIN_BUS)) {
     int angle_meas_new = GET_BYTES_LE(msg, 3, 3) & 0x1FFFFU;
     angle_meas_new = -1 * to_signed(angle_meas_new, 17);
-    update_sample(&angle_meas, angle_meas_new);
+    update_sample(&safety.angle_meas, angle_meas_new);
   }
 
   if (subaru_lkas_angle && (msg->addr == MSG_SUBARU_ES_Status) && (msg->bus == (subaru_forester_angle ? SUBARU_CAM_BUS : SUBARU_ALT_BUS))) {
@@ -135,8 +134,8 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
     subaru_aol_grant(GET_BIT(msg, 29U));
   }
   if (subaru_lkas_angle && (msg->addr == MSG_SUBARU_ES_DashStatus) && (msg->bus == SUBARU_CAM_BUS)) {
-    acc_main_on = GET_BIT(msg, 49U);
-    subaru_aol_observe_main(acc_main_on);
+    safety.acc_main_on = GET_BIT(msg, 49U);
+    subaru_aol_observe_main(safety.acc_main_on);
   }
 
   if (subaru_aol_main_arm && msg_matches(msg, MSG_SUBARU_ES_Distance, subaru_lkas_angle ? SUBARU_ALT_BUS : SUBARU_CAM_BUS)) {
@@ -164,17 +163,17 @@ static void subaru_rx_hook(const CANPacket_t *msg) {
     uint32_t rl = (GET_BYTES_LE(msg, 4, 3) >> 6) & 0x1FFFU;
     uint32_t fl = (GET_BYTES_LE(msg, 6, 2) >> 3) & 0x1FFFU;
 
-    vehicle_moving = (fr | rr | rl | fl) != 0U;
+    safety.vehicle_moving = (fr | rr | rl | fl) != 0U;
 
     UPDATE_VEHICLE_SPEED((fr + rr + rl + fl) / 4.0 * 0.057 * KPH_TO_MS);
   }
 
   if (msg_matches(msg, MSG_SUBARU_Brake_Status, alt_main_bus)) {
-    brake_pressed = (msg->data[7] >> 6) & 1U;
+    safety.brake_pressed = (msg->data[7] >> 6) & 1U;
   }
 
   if (msg_matches(msg, MSG_SUBARU_Throttle, subaru_d_platform ? SUBARU_ALT_BUS : SUBARU_MAIN_BUS)) {
-    gas_pressed = msg->data[4] != 0U;
+    safety.gas_pressed = msg->data[4] != 0U;
   }
   subaru_sng_rx(msg);
   subaru_stop_start_rx(msg);
@@ -199,7 +198,7 @@ static bool subaru_long_current_limits(struct SubaruLongCommandLimits *limits) {
   if (subaru_early_global_torque && (vehicle_speed.min >= 0) && (vehicle_speed.max <= (int)UINT16_MAX)) {
     bool checked = false;
     for (int i = 0; !checked && (i < current_safety_config.rx_checks_len); ++i) {
-      const RxStatus *status = &rx_status[i];
+      const RxStatus *status = &safety.rx_status[i];
       const CanMsgCheck *check = &current_safety_config.rx_checks[i].msg[status->index];
       if ((check->addr == MSG_SUBARU_Wheel_Speeds) && (check->bus == SUBARU_MAIN_BUS)) {
         const bool valid = status->msg_seen && status->valid_checksum && status->valid_quality_flag &&
@@ -215,14 +214,13 @@ static bool subaru_long_current_limits(struct SubaruLongCommandLimits *limits) {
   return accepted;
 }
 
-
 #endif
 
 static bool subaru_alpha_long_tx(const CANPacket_t *msg) {
   bool allowed = false;
 #ifdef ALLOW_DEBUG
   struct SubaruLongCommandLimits limits = {0U, 0U, 0U, 0U};
-  const bool active_allowed = aol_rx_healthy() && get_longitudinal_allowed() && !brake_pressed &&
+  const bool active_allowed = aol_rx_healthy() && get_longitudinal_allowed() && !safety.brake_pressed &&
     subaru_long_current_limits(&limits);
   const unsigned int raw = GET_BYTES_LE(msg, 2, 2);
   if (subaru_get_checksum(msg) == subaru_compute_checksum(msg)) {
@@ -308,14 +306,14 @@ static bool subaru_standard_tx_hook(const CANPacket_t *msg) {
       bool steer_req = (msg->data[3] >> 5) & 1U;
 
       const TorqueSteeringLimits limits = subaru_early_global_torque ? SUBARU_EARLY_GLOBAL_STEERING_LIMITS :
-        (subaru_gen2 ? SUBARU_GEN2_STEERING_LIMITS : SUBARU_STEERING_LIMITS);
+        (safety_setup.subaru_gen2 ? SUBARU_GEN2_STEERING_LIMITS : SUBARU_STEERING_LIMITS);
       violation |= steer_torque_cmd_checks(desired_torque, steer_req, limits);
     }
     if (msg->addr == MSG_SUBARU_ES_LKAS_ANGLE) {
       int desired_angle = GET_BYTES_LE(msg, 5, 3) & 0x1FFFFU;
       desired_angle = -1 * to_signed(desired_angle, 17);
       bool lkas_request = GET_BIT(msg, 12U);
-      violation |= lkas_request && !acc_main_on;
+      violation |= lkas_request && !safety.acc_main_on;
       if (subaru_angle_main_bus) {
         violation |= SAFETY_ABS(desired_angle) > SUBARU_FIXED_ANGLE_STEERING_LIMITS.max_angle;
       }
@@ -367,9 +365,9 @@ static bool subaru_tx_hook(const CANPacket_t *msg) {
 static safety_config subaru_init(uint16_t raw_param) {
   const bool early_global_bit = GET_FLAG(raw_param, SUBARU_EARLY_TORQUE_WORD);
   const bool ordinary_early_global = ((raw_param == 8192U) || (raw_param == 8200U)) &&
-    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
+    (((unsigned int)safety.alternative_experience == 0U) || ((unsigned int)safety.alternative_experience == 32U));
 #ifdef ALLOW_DEBUG
-  subaru_alpha_long = (raw_param == SUBARU_ALPHA_LONG_WORD) && ((unsigned int)alternative_experience == 0U);
+  subaru_alpha_long = (raw_param == SUBARU_ALPHA_LONG_WORD) && ((unsigned int)safety.alternative_experience == 0U);
   subaru_early_global_torque = subaru_alpha_long || ordinary_early_global;
   uint16_t param = subaru_alpha_long ? 0U : (subaru_early_global_torque ? (raw_param & ~SUBARU_EARLY_TORQUE_WORD) : raw_param);
 #else
@@ -383,12 +381,12 @@ static safety_config subaru_init(uint16_t raw_param) {
   }
 #ifdef ALLOW_DEBUG
   const bool avh = ((param == 1169U) || (param == 1425U) || (param == 1041U) || (param == 3089U)) &&
-    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
+    (((unsigned int)safety.alternative_experience == 0U) || ((unsigned int)safety.alternative_experience == 32U));
 #else
   const bool avh = false;
 #endif
   const bool stop_start = ((param == 401U) || (param == 465U) || (avh && (param == 1425U))) &&
-    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
+    (((unsigned int)safety.alternative_experience == 0U) || ((unsigned int)safety.alternative_experience == 32U));
   const uint16_t base_param = stop_start ? ((param == 465U) ? 209U : 145U) : (avh ? (param & ~1024U) : param);
   const bool sibling_hud = (base_param == 2065U);
   static const CanMsg SUBARU_TX_MSGS[] = {
@@ -478,12 +476,12 @@ static safety_config subaru_init(uint16_t raw_param) {
 
   const uint16_t SUBARU_PARAM_ANGLE_MAIN_BUS = 32;
   subaru_d_platform = (base_param == 209U) &&
-    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
+    (((unsigned int)safety.alternative_experience == 0U) || ((unsigned int)safety.alternative_experience == 32U));
   subaru_angle_main_bus = GET_FLAG(param, SUBARU_PARAM_ANGLE_MAIN_BUS) || subaru_d_platform;
 
   subaru_forester_angle = (param == 16U) &&
-    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U));
-  subaru_gen2 = GET_FLAG(param, SUBARU_PARAM_GEN2);
+    (((unsigned int)safety.alternative_experience == 0U) || ((unsigned int)safety.alternative_experience == 32U));
+  safety_setup.subaru_gen2 = GET_FLAG(param, SUBARU_PARAM_GEN2);
   subaru_lkas_angle = GET_FLAG(param, SUBARU_PARAM_LKAS_ANGLE);
   subaru_fixed_angle_limits = GET_FLAG(param, SUBARU_PARAM_FIXED_ANGLE);
   subaru_angle_invalid = (subaru_lkas_angle && (base_param != (SUBARU_PARAM_GEN2 | SUBARU_PARAM_LKAS_ANGLE)) &&
@@ -497,14 +495,14 @@ static safety_config subaru_init(uint16_t raw_param) {
   subaru_avh_init(avh);
   subaru_stop_start_init(stop_start, (uint8_t)(subaru_d_platform ? SUBARU_ALT_BUS : SUBARU_MAIN_BUS), param == 465U);
   subaru_sng_reset(((param == 8U) || (param == 520U)) &&
-    (((unsigned int)alternative_experience == 0U) || ((unsigned int)alternative_experience == 32U)));
-  subaru_software_reset(((param == 512U) || (param == 520U)) && (((unsigned int)alternative_experience == 0U) ||
-    ((unsigned int)alternative_experience == 32U)));
+    (((unsigned int)safety.alternative_experience == 0U) || ((unsigned int)safety.alternative_experience == 32U)));
+  subaru_software_reset(((param == 512U) || (param == 520U)) && (((unsigned int)safety.alternative_experience == 0U) ||
+    ((unsigned int)safety.alternative_experience == 32U)));
   subaru_aol_reset();
   subaru_aol_gear_bus = (uint8_t)(subaru_d_platform ? SUBARU_ALT_BUS : SUBARU_MAIN_BUS);
   const bool legacy_2025 = (base_param == 145U);
   subaru_aol_legacy_2025 = legacy_2025 || (base_param == 17U) || sibling_hud;
-  subaru_aol_enabled = ((unsigned int)alternative_experience == 32U) &&
+  subaru_aol_enabled = ((unsigned int)safety.alternative_experience == 32U) &&
     ((param == 209U) || (param == 465U) || (param == 16U) || (param == 0U) || (param == 1U) || (param == 17U) || (param == 145U) ||
      avh || sibling_hud || (param == 177U) || (param == 401U) || (param == 8U) || (param == 520U) || (param == 512U) || (param == 2225U));
   subaru_aol_main_arm = subaru_aol_enabled && ((base_param == 17U) || sibling_hud || impreza_main || subaru_d_platform || legacy_2025 || subaru_early_global_torque);
@@ -553,7 +551,7 @@ static safety_config subaru_init(uint16_t raw_param) {
     if (!subaru_aol_main_arm) {
       rx_count--;
     }
-  } else if (subaru_gen2) {
+  } else if (safety_setup.subaru_gen2) {
     static const RxCheck subaru_gen2_rx_checks[] = {
       SUBARU_COMMON_RX_CHECKS(SUBARU_ALT_BUS)
     };
@@ -587,8 +585,8 @@ static safety_config subaru_init(uint16_t raw_param) {
                                    BUILD_SAFETY_CFG(subaru_rx_workspace, SUBARU_TX_MSGS);
   }
   ret.rx_checks_len = rx_count;
-  if ((((unsigned int)alternative_experience == 32U) && !subaru_aol_enabled) ||
-      (impreza_main && ((unsigned int)alternative_experience != 32U)) || (early_global_bit && !subaru_early_global_torque) || (((param == 1041U) || (param == 3089U)) && !avh)) {
+  if ((((unsigned int)safety.alternative_experience == 32U) && !subaru_aol_enabled) ||
+      (impreza_main && ((unsigned int)safety.alternative_experience != 32U)) || (early_global_bit && !subaru_early_global_torque) || (((param == 1041U) || (param == 3089U)) && !avh)) {
     ret.tx_msgs = NULL;
     ret.tx_msgs_len = 0;
   }

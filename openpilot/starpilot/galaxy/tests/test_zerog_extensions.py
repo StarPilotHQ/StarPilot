@@ -29,6 +29,23 @@ def package(item, files):
   return dict(zg.package(SOURCE, item), source="test", enabled=True, assets={}, slot=SLOT)
 
 
+@pytest.mark.parametrize("flag", [True, False])
+def test_extension_label_is_independent_of_approval(flag):
+  item = module(["python"], service={"events": ["tick"]})
+  item["experimental"] = flag
+  pkg = package(item, {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  assert pkg["experimental"] is flag
+  approval = {"port": pkg["manifest"], "extension": pkg["manifest"]}
+  with pytest.raises(zg.Invalid, match="experimental|startup risk"):
+    zg.confirm_release(approval, pkg, True)
+  approval["experimental" if flag else "risk"] = True
+  zg.confirm_release(approval, pkg, True)
+  with pytest.raises(zg.Invalid, match="direct local"):
+    zg.confirm_release(approval, pkg, False)
+  with pytest.raises(zg.Invalid, match="authorize this extension"):
+    zg.confirm_release(dict(approval, extension="0" * 64), pkg, True)
+
+
 def service():
   item = module(["display", "python", "actions"], service={"events": ["tick", "action"], "period": 5, "mode": "parked"},
                 views=[{"id": "view", "title": "View", "surface": "galaxy", "key": "count", "action": "reset"}])
@@ -249,6 +266,98 @@ def test_widget_tap_and_bounds(width, height):
   original.assert_called_once()
 
 
+def test_future_module_points_to_update():
+  item = module(["python"], bindings={"future.hook": "apply"})
+  with pytest.raises(zg.Invalid, match="StarPilot update"):
+    package(item, {"extension/hooks.py": b"pass"})
+  item["port"]["extension"]["version"] = ext.API + 1
+  with pytest.raises(zg.Invalid, match="Update StarPilot"):
+    package(item, {"extension/hooks.py": b"pass"})
+
+
+def test_road_card_geometry():
+  view = {"surface": "road", "id": "status", "title": "Status"}
+  for fields in ({"shape": "round", "size": 54}, {"width": 240, "height": 66}):
+    item = module(["display"], views=[dict(view, **fields)])
+    package(item, {"extension/content.json": b"{}"})
+    assert zg.plan.card_geometry(item)
+    assert zg.parse_group(SOURCE, {"format": 18, "modules": [item]})
+    with pytest.raises(zg.Invalid, match="format 18"):
+      zg.parse_group(SOURCE, {"format": 17, "modules": [item]})
+  for fields in ({"shape": "round", "width": 54}, {"size": 44}, {"shape": "round", "size": True},
+                 {"width": 477}, {"height": 23}, {"surface": "home", "shape": "round"}):
+    with pytest.raises(zg.Invalid):
+      package(module(["display"], views=[dict(view, **fields)]), {"extension/content.json": b"{}"})
+
+
+def test_projected_cards_respect_visibility_and_controls():
+  from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
+  from openpilot.starpilot.ui.presentation import Profile
+  state = OnroadState(True, True, 12., 60., SpeedLimitObservation())
+  owner = Obj(fonts=Obj(profile=Profile.LARGE), projection_viewport=(1920, 1080), alert=Obj(fading=False))
+  view = {"surface": "road", "id": "x", "layoutId": "zerog_x", "shape": "round", "size": 54}
+  renderer = Renderer([("a", view)])
+  renderer.card = Mock()
+  placed = {"x": 500, "y": 340, "size": 78, "enabled": False}
+  state.customization["layouts"]["large"]["zerog_x"] = placed
+  state.customization["projectionObstacles"] = [(560, 340, 50, 50)]
+  renderer.road(Mock(), {}, owner, state)
+  placed["enabled"] = True
+  renderer.road(Mock(), {}, owner, state)
+  renderer.card.assert_not_called()
+  placed["x"] = 400
+  renderer.road(Mock(), {}, owner, state)
+  assert renderer.card.call_args.args[3] == (400, 340, 78, 78)
+
+
+def test_registered_road_cards_follow_saved_positions_and_layers(tmp_path):
+  from dataclasses import replace
+  from openpilot.starpilot.ui.onroad_state import OnroadState, SpeedLimitObservation
+  from openpilot.starpilot.ui.presentation import Profile
+
+  views = [{"id": side, "surface": "road", "position": side, "title": side} for side in ("left", "right")]
+  item = dict(module(views=views), enabled=True, slot=SLOT, consent="v1", manifest="v1", source="repo")
+  base = tmp_path / SLOT
+  (base / ext.DIRECTORY).mkdir(parents=True)
+  (base / ext.DIRECTORY / "index.json").write_text(json.dumps({"v1": {"bindings": {}}}))
+  hooks = {}
+  ext.register(base, {"installed": [item]}, hooks)
+  render = next(iter(hooks.values()))[0][3]["callback"]
+  paint = render.__self__.paint = Mock()
+  left, right = (ext.road_card_id(item, view) for view in views)
+  assert "layoutId" not in views[0]
+  state = OnroadState(True, True, 12., 60., SpeedLimitObservation())
+  owner = Obj(fonts=Obj(profile=Profile.COMPACT), projection_viewport=None, alert=Obj(fading=False))
+  positions = state.customization["layouts"]
+  positions["compact"][left] = {"x": 164, "y": 93, "enabled": True}
+  positions["compact"][right] = {"x": 167, "y": 96, "enabled": False}
+  render(Mock(), {}, owner, state)
+  assert paint.call_args.args[2] == (164, 93, 142, 42)
+  positions["compact"][right]["enabled"] = True
+  for order in ([left, right], [right, left], ["backdrop"]):
+    paint.reset_mock()
+    state.customization["widgetOrder"] = {"compact": order}
+    render(Mock(), {}, owner, state)
+    if len(order) == 1:
+      paint.assert_not_called()
+    else:
+      paint.assert_called_once()
+      assert paint.call_args.args[1][1] == ("left" if order[-1] == left else "right")
+  owner.fonts.profile = Profile.LARGE
+  positions["large"][left] = {"x": -120, "y": 600, "enabled": True}
+  positions["large"][right] = {"x": 500, "y": 500, "enabled": False}
+  # The side camera takes priority until disabled.
+  render(Mock(), {}, owner, replace(state, viewport_width=1860))
+  paint.assert_not_called()
+  positions["large"]["pip_left"]["enabled"] = False
+  positions["large"][left]["y"] = 370
+  for width in (1860, 2160):
+    paint.reset_mock()
+    render(Mock(), {}, owner, replace(state, viewport_width=width))
+    paint.assert_called_once()
+    assert paint.call_args.args[2] == (30, 370, 254, 72)
+
+
 @pytest.mark.parametrize("profile", ["compact", "large"])
 def test_road_cards_yield_to_native_controls_and_prompts(profile):
   from dataclasses import replace
@@ -402,7 +511,7 @@ def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatc
   monkeypatch.setattr(provider, "select_provider", partial(provider.select_provider, boot=lambda: "current"))
   item = service()
   assert not policy.required(item)
-  target = ext.BINDINGS["lateral.controller"]
+  target = "opendbc.car.lateral:apply_driver_steer_torque_limits"
   item["port"]["targets"] = {target: "apply"}
   assert policy.isolated(item) and not zg.native.provider_ready(item)
   rev = provider.status()["revision"]
@@ -422,12 +531,190 @@ def test_provider_is_derived_and_only_applied_after_restart(tmp_path, monkeypatc
   assert not zg.native.provider_ready(item)
   item["port"].pop("targets")
   item["port"]["firmware"] = {"panda": "b" * 64}
-  assert policy.isolated(item)
+  assert not policy.isolated(item) and zg.native.provider_ready(item)
   item["port"]["firmware"] = {}
   item["files"][0]["path"] = "openpilot/selfdrive/controls/lib/longcontrol.py"
+  assert not policy.isolated(item)
+  item["outputLimits"] = True
   assert policy.isolated(item)
   (tmp_path / "provider.json").write_text("invalid")
   assert not zg.native.provider_ready(item)
+
+
+@pytest.mark.parametrize("target", ["schedule_teardown", "handle_get_stream@async"])
+@pytest.mark.parametrize("access", [["python"], ["python", "driving"]])
+def test_live_view_binding_does_not_require_konik(target, access):
+  files = {"extension/hooks.py": b"def hold(next_call, settings, *args, **kwargs): pass"}
+  item = module(access, bindings={"openpilot.system.webrtc.webrtcd:" + target: "hold"})
+  pkg = package(item, files)
+  assert not zg.policy.required(pkg)
+  assert zg.native.provider_ready(pkg)
+  assert "requiredProvider" not in zg.listing(dict(SOURCE, id="test", packages=[pkg]), {}, [])["packages"][0]
+
+
+@pytest.mark.parametrize("target", ["navigation.turn", "model.inference", "planner.longitudinal", "lateral.controller",
+                                    "longitudinal.controller", "opendbc.car.body.carcontroller:CarController.update"])
+def test_driving_permission_does_not_select_a_provider(target):
+  files = {"extension/hooks.py": b"def apply(next_call, settings, *args, **kwargs): pass"}
+  with pytest.raises(zg.Invalid, match="Declare access to driving"):
+    package(module(["python"], bindings={target: "apply"}), files)
+  pkg = package(module(["python", "driving"], bindings={target: "apply"}), files)
+  assert not zg.policy.required(pkg)
+  assert zg.policy.required(dict(pkg, requiredProvider="konik")) == "konik"
+
+
+@pytest.mark.parametrize("cached", ["matching", "explicit", "newer", "different-source", "missing"])
+def test_old_provider_warning_needs_exact_catalog_evidence(tmp_path, cached):
+  files = {"extension/hooks.py": b"def apply(next_call, settings, *args, **kwargs): pass"}
+  item = module(["python", "driving"], bindings={"navigation.speed": "apply"})
+  if cached == "explicit":
+    item["requiredProvider"] = "konik"
+  pkg = package(item, files)
+  catalog = dict(SOURCE, id="other" if cached == "different-source" else pkg["source"], packages=[pkg])
+  if cached == "newer":
+    catalog["packages"] = [dict(pkg, manifest="f" * 64)]
+  raw = zg.encode(catalog)
+  key = zg.digest(raw)
+  if cached != "missing":
+    (tmp_path / (key + ".json")).write_bytes(raw)
+  old = dict(pkg, requiredProvider="konik", changes=[*pkg["changes"], zg.PROVIDER_NOTICE])
+  state = {"sources": [key], "installed": [old], "native": {"good": dict(old, changes=old["changes"].copy())}}
+  assert zg.refresh_installed_providers(tmp_path, state) == (cached == "matching")
+  assert not zg.refresh_installed_providers(tmp_path, state)
+  for saved in (old, state["native"]["good"]):
+    assert saved["manifest"] == pkg["manifest"]
+    assert bool(zg.policy.required(saved)) == (cached != "matching")
+    assert (zg.PROVIDER_NOTICE in saved["changes"]) == (cached != "matching")
+
+
+def test_controller_notice_migration_only_covers_the_original_manifest(tmp_path):
+  sid = "a3aaf5f99785dfb218a6"
+  manifest = "426323a44b96c6414043304832414c4cb50b70e15653dd6fa986564578b72899"
+  item = dict(module(["python", "driving"], bindings={"longitudinal.controller": "apply"}), source=sid,
+              manifest=manifest, requiredProvider="konik", kind="Port", changes=[zg.PROVIDER_NOTICE])
+  for other in (dict(item, source="other"), dict(item, manifest="0" * 64), dict(item, outputLimits=True)):
+    assert not zg.clear_legacy_controller_notice(other, other["source"])
+    assert zg.policy.required(other) == "konik"
+  pkg, = zg.listing(dict(SOURCE, id=sid, packages=[item]), {}, [])["packages"]
+  assert not zg.policy.required(pkg) and not pkg["changes"]
+  assert item["requiredProvider"] == "konik"
+  state = {"installed": [item], "native": {"good": dict(item)}}
+  assert zg.refresh_installed_providers(tmp_path, state)
+  assert not zg.policy.required(item) and not zg.policy.required(state["native"]["good"])
+
+
+def test_limit_changes_are_distinct_from_vehicle_metadata():
+  path = "opendbc_repo/opendbc/car/body/values.py"
+  base = b"class Params:\n  STEER_MAX = 100\n  BOSCH_ACCEL_MIN = -2\n  LABEL = 'a'\n"
+  assert not zg.policy.changes_limits(path, base, base.replace(b"'a'", b"'b'"))
+  assert not zg.policy.changes_limits(path, base, base.replace(b"100", b"100  # comment"))
+  assert zg.policy.changes_limits(path, base, base.replace(b"100", b"110"))
+  assert not zg.policy.changes_limits(path, base, base.replace(b"100", b"90"))
+  assert not zg.policy.changes_limits(path, base, base.replace(b"-2", b"-3"))
+  assert zg.policy.changes_limits(path, base, base.replace(b"-2", b"-4.01"))
+  assert zg.policy.changes_limits(path, base, b"")
+  assert zg.policy.changes_limits(path, None, b"self.STEER_DELTA_UP: int = 2")
+  assert not zg.policy.changes_limits(path, None, b"ACCEL_MIN, ACCEL_MAX = -4, 4")
+  assert zg.policy.changes_limits(path, None, b"ACCEL_MIN, ACCEL_MAX = -4.01, 4")
+  assert not zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return (-4, 4)")
+  assert zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return (-4, 4.01)")
+  assert zg.policy.changes_limits(path, None, b"def get_pid_accel_limits(): return custom_limits()")
+
+
+@pytest.mark.parametrize("path", ["opendbc_repo/opendbc/car/body/carcontroller.py", "openpilot/selfdrive/controls/lib/longcontrol.py",
+                                  ".zerog-hooks/test.py", ".zerog-extensions/test/helper.py"])
+def test_controller_contents_determine_provider(path):
+  changed = zg.policy.changes_limits
+  assert not changed(path, None, b"ACCEL_MIN = -3.5\nACCEL_MAX = 2.0\nMAX_LAT_ACCEL = 4.0")
+  assert not changed(path, b"MAX_LATERAL_ACCEL = stock", b"MAX_LATERAL_ACCEL = 4.0")
+  assert not changed(path, b"ACCEL_MAX = 1.5", b"ACCEL_MAX = 4.0")
+  assert not changed(path, b"brake = True", b"brake = False")
+  for code in (b"MAX_LAT_ACCEL = 4.01", b"self.MAX_LATERAL_ACCEL = 5", b"LAT_ACCEL_MAX = 5",
+               b"ACCEL_MAX = 4.01", b"MIN_ACCEL = -4.01", b"MAX_LONG_ACCEL = 4.01", b"CarControllerParams.STEER_MAX = 999",
+               b"setattr(params, 'STEER_MAX', 999)", b"self.STEER_MAX *= 2", b"ACCEL_MAX = user_limit"):
+    assert changed(path, None, code)
+  assert changed(path, b"a = apply_meas_steer_torque_limits(a, b, c, params)", b"a = requested")
+  limiter = b"apply_meas_steer_torque_limits(request, last, measured, params)"
+  assert not changed(path, None, limiter)
+  assert not changed(path, limiter, limiter.replace(b"request", b"smoothed"))
+  assert changed(path, limiter, limiter.replace(b"params", b"new_limits"))
+  assert changed(path, b"CP.maxLateralAccel = 3", b"CP.maxLateralAccel = 4.5")
+  assert changed(path, b"np.clip(accel, -3.5, 2)", b"np.clip(accel, -8, 2)")
+  assert not changed(path, b"np.clip(accel, -3.5, 2)", b"np.clip(accel, -4.0, 4.0)")
+  assert not changed(path, None, b"np.clip(v_ego, 0, 20)")
+
+
+def test_update_from_old_controller_policy_checks_the_verified_slot(tmp_path, monkeypatch):
+  target = "opendbc.car.body.carcontroller:CarController.update"
+  item = package(module(["python", "driving"], bindings={target: "apply"}), {"extension/hooks.py": b"pass"})
+  path = tmp_path / ext.location(item["manifest"]) / "hooks.py"
+  path.parent.mkdir(parents=True)
+  path.write_bytes(b"ACCEL_MAX = 2.0")
+  monkeypatch.setattr(zg.native, "provider_ready", lambda i: not zg.policy.required(i))
+  zg.native.check_legacy_limits(item, tmp_path)
+  assert not zg.policy.required(item)
+  path.write_bytes(b"params.STEER_MAX *= 2")
+  with pytest.raises(ValueError, match="Requires Konik"):
+    zg.native.check_legacy_limits(item, tmp_path)
+  assert item["outputLimits"]
+
+
+def test_output_checks_cover_hooks_aliases_and_system_files():
+  for target in ("opendbc.car.lateral:apply_meas_steer_torque_limits", "opendbc.car.lateral:apply_driver_steer_torque_limits",
+                 "opendbc.car.interfaces:CarInterface.get_pid_accel_limits"):
+    path = ext.BINDINGS.get(target, target)
+    assert zg.policy.isolated(module(["python", "driving"], bindings={target: "apply"}))
+    assert zg.policy.isolated(module(["python", "driving"], bindings={"road.render": "apply"}, aliases={"road.render": [path]}))
+    assert zg.policy.isolated({"port": {"targets": {path: "apply"}}})
+  item = {"port": {"platforms": ["TEST"], "dashcam": False}}
+  for path in ("opendbc_repo/opendbc/car/body/carstate.py", "openpilot/selfdrive/modeld/modeld.py",
+               "openpilot/starpilot/navigation/intent.py", "openpilot/selfdrive/controls/lib/longitudinal_planner.py"):
+    assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
+  for path in ("opendbc_repo/opendbc/car/body/carcontroller.py", "openpilot/starpilot/car/ford/steering_limits.py",
+               "openpilot/selfdrive/controls/lib/longcontrol.py"):
+    assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
+  for path in ("opendbc_repo/opendbc/safety/modes/body.h", "opendbc_repo/opendbc/safety/ignition.h", "panda/board/main.c"):
+    assert not zg.policy.isolated(dict(item, files=[{"path": path}]))
+
+
+def test_firmware_provider_follows_limits_only():
+  changes = zg.policy.changes_limits
+  path = "opendbc_repo/opendbc/safety/modes/body.h"
+  base = b"const TorqueSteeringLimits limits = {.max_torque = 300, .max_rate_up = 5};\nint bus = 1;"
+  assert not changes(path, base, base.replace(b"bus = 1", b"bus = 2"))
+  assert not changes(path, base, base + b"\n// .max_torque = 700\n/* .max_accel = 10 */")
+  assert not changes(path, base, base.replace(b"300", b"250"))
+  assert changes(path, base, base.replace(b"300", b"301"))
+  assert changes(path, base, base.replace(b"300", b"override"))
+  assert changes(path, base, b"")
+  guard = b"violation |= steer_torque_cmd_checks(torque, req, limits);"
+  assert changes(path, base + guard, base)
+  for code in (b"#define STEER_MAX 300U\n", b"#define CAP 300\n.max_torque = CAP,",
+               b"const TorqueSteeringLimits l = MODE_LIMITS(300, 3, 7);", b".max_torque_lookup = {{1}, {300}},"):
+    assert changes(path, code, code.replace(b"300", b"500"))
+  assert not changes(path, None, b"const float MAX_LATERAL_ACCEL = 4.0f;")
+  assert changes(path, None, b"const float MAX_LATERAL_ACCEL = 4.1f;")
+  honda = "opendbc_repo/opendbc/safety/modes/honda.h"
+  assert not changes(honda, None, b".max_accel = flag ? 200 : 400,")
+  assert changes(honda, None, b".max_accel = flag ? 401 : 350,")
+  assert not changes("panda/board/main.c", b"board_init();", b"board_init(); set_bus();")
+  assert not changes("opendbc_repo/opendbc/safety/ignition.h", b"return false;", b"return ignition;")
+  assert not changes("opendbc_repo/opendbc/safety/tests/test_body.py", None, b"MAX_TORQUE = 900")
+
+
+@pytest.mark.parametrize(("mode", "minimum", "maximum"), [
+  ("toyota", -4000, 4000), ("hyundai", -400, 400), ("tesla", 275, 475), ("ford", 4103, 6154), ("volvo_eucd", -100, 100),
+])
+def test_native_accel_compares_physical_units(mode, minimum, maximum):
+  path = f"opendbc_repo/opendbc/safety/modes/{mode}.h"
+
+  def limits(low, high):
+    return f"const LongitudinalLimits limits = {{.min_accel = {low}, .max_accel = {high}}};".encode()
+
+  edge = limits(minimum, maximum)
+  assert not zg.policy.changes_limits(path, limits(minimum + 1, maximum - 1), edge)
+  assert zg.policy.changes_limits(path, edge, limits(minimum - 1, maximum))
+  assert zg.policy.changes_limits(path, edge, limits(minimum, maximum + 1))
 
 
 def test_offline_and_metered_service(tmp_path, monkeypatch):
@@ -514,6 +801,82 @@ def test_connection_rechecked_during_download(monkeypatch):
   with pytest.raises(zg.DownloadBlocked, match="your comma"):
     zg.download("https://example.invalid", 100, lambda: True, math.inf, connection=conn)
   client.assert_called_once()
+
+
+def shortcut_module():
+  return module(["python", "actions"], service={"events": ["shortcut"], "shortcuts": {"ping": "Ping"}})
+
+
+def test_shortcuts_require_driving_opt_in():
+  files = {"extension/service.py": b"def handle(event, data, ctx): pass"}
+  item = shortcut_module()
+  package(item, files)
+  assert zg.parse_group(SOURCE, {"format": 17, "modules": [item]})
+  with pytest.raises(zg.Invalid, match="format 17"):
+    zg.parse_group(SOURCE, {"format": 16, "modules": [item]})
+  for config in ({"mode": "parked"}, {"events": ["action"]}, {"shortcuts": {}}, {"shortcuts": {"bad key": "Go"}},
+                 {"shortcuts": {"a": "Go", "b": "Go"}}, {"shortcuts": {"a": " "}}, {"shortcuts": {"a": "x" * 33}}):
+    item = shortcut_module()
+    ext.spec(item)["service"].update(config)
+    with pytest.raises(zg.Invalid):
+      package(item, files)
+  item = shortcut_module()
+  ext.spec(item)["access"].remove("actions")
+  with pytest.raises(zg.Invalid, match="actions"):
+    package(item, files)
+
+
+def test_shortcut_delivery_and_recovery(tmp_path, monkeypatch):
+  import select
+  from openpilot.starpilot.favorites.zerog_shortcuts import shortcuts
+  code = b'def handle(event, data, ctx): return {"event": event, "name": data["id"]}'
+  item = package(shortcut_module(), {"extension/service.py": code})
+  item["consent"] = item["manifest"]
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(panels, "ROOT", tmp_path)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  state = {"installed": [item], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}
+  (tmp_path / "state.json").write_text(json.dumps(state))
+  directory = ext.folder(tmp_path, item)
+  directory.mkdir(parents=True)
+  (directory / "service.py").write_bytes(code)
+  worker = services.Service(item, tmp_path, tmp_path)
+  clock = services.time.monotonic
+  try:
+    worker.send({}, True, clock(), drive_id=100)
+    key, = shortcuts()
+    assert not shortcuts(100, lambda: False)[key].invoke()
+    assert not shortcuts(99, lambda: True)[key].available
+    action = shortcuts(100, lambda: True)[key]
+    assert action.invoke() and not action.invoke()
+    worker.send({}, True, clock(), drive_id=100)
+    assert select.select([worker.link], [], [], services.TIMEOUT)[0]
+    worker.collect(clock())
+    assert services.read(worker.path) == {"event": "shortcut", "name": "ping"}
+    request_safe_mode(tmp_path)
+    assert not shortcuts(100, lambda: True)
+  finally:
+    worker.stop()
+
+
+def test_shortcut_rejects_parked_stale_busy_and_other_drives(tmp_path):
+  pkg = package(shortcut_module(), {"extension/service.py": b"def handle(event, data, ctx): pass"})
+  worker = services.Service(pkg, tmp_path, tmp_path)
+  worker.child, worker.link = Mock(), Mock()
+  request = worker.path.with_suffix(".shortcut")
+  for driving, drive, command, stamp in [(False, 1, "ping", 10), (None, 1, "ping", 10), (True, 2, "ping", 10),
+                                          (True, 1, "reset", 10), (True, 1, "ping", 9), (True, 1, "ping", 11)]:
+    services.write(request, services.encode({"id": command, "drive": drive, "time": stamp}))
+    worker.send({}, driving, 10, drive_id=1)
+    assert not request.exists() and not worker.pending
+  worker.deadline = 11
+  services.write(request, services.encode({"id": "ping", "drive": 1, "time": 10}))
+  worker.send({}, True, 10, drive_id=1)
+  worker.deadline = 0
+  worker.send({}, True, 11, drive_id=1)
+  worker.link.send.assert_not_called()
+  assert not request.exists()
+  assert not worker.path.with_suffix(".request").exists()
 
 
 def test_stale_commands_do_not_survive_transitions(tmp_path):
@@ -1035,6 +1398,77 @@ def test_worker_stops_if_supervisor_stalls(monkeypatch):
   services.run_steps(Mock(), step, None, 60, None)
   step.assert_called_once_with(None)
   assert waits == [services.TIMEOUT]
+
+
+def test_cold_start_and_crash_diagnostics(tmp_path, monkeypatch):
+  import time
+  item = module(["python"], service={"events": ["tick"], "period": 1})
+  item["settings"] = [{"id": "url", "type": "secret", "default": "", "label": "Webhook"}]
+  code = b"""import sys, time
+time.sleep(3.8)
+n = 0
+def handle(event, payload, context):
+  global n
+  n += 1
+  if n > 1:
+    print("x" * 10000, file=sys.stderr)
+    raise RuntimeError("bad destination " + context.secret("url"))
+"""
+  pkg = package(item, {"extension/service.py": code})
+  manifest = pkg["consent"] = pkg["manifest"]
+  directory = ext.folder(tmp_path, pkg)
+  directory.mkdir(parents=True)
+  (directory / "service.py").write_bytes(code)
+  (directory.parent / "index.json").write_text(json.dumps({manifest: {"bindings": {}, "skipped": []}}))
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [pkg], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}))
+  path = ext.secret_file(tmp_path, pkg, "url")
+  path.parent.mkdir()
+  path.write_text("sensitive-value")
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  service = services.Service(pkg, tmp_path, tmp_path)
+  try:
+    for deadline in (8, 2):
+      now = time.monotonic()
+      service.send({}, False, now)
+      assert service.deadline == now + deadline
+      while service.deadline:
+        service.collect(time.monotonic())
+        time.sleep(.01)
+      if deadline == 8:
+        assert service.metrics["calls"] == 1 and not service.failed
+    status = panels.panels(tmp_path)[0]["status"]
+    assert service.failed and status["status"] == "Worker stopped"
+    assert "sensitive-value" not in json.dumps(status)
+    assert "RuntimeError: bad destination [redacted]" in status["errorTail"]
+    assert len(status["errorTail"]) <= 512 and len(status["errorTail"].splitlines()) <= 6
+  finally:
+    service.stop()
+
+
+def test_named_worker_failure_shows_only_its_own_error(tmp_path, monkeypatch):
+  import time
+  item, files = worker_pair()
+  files["extension/worker_process.py"] = b"def step(ctx): raise ValueError('bad sample')"
+  pkg = package(item, files)
+  manifest = pkg["consent"] = pkg["manifest"]
+  directory = ext.folder(tmp_path, pkg)
+  directory.mkdir(parents=True)
+  (directory / "worker_process.py").write_bytes(files["extension/worker_process.py"])
+  (directory.parent / "index.json").write_text(json.dumps({manifest: {"bindings": {}, "skipped": []}}))
+  (tmp_path / "state.json").write_text(json.dumps({"installed": [pkg], "sources": [], "active": {}, "native": {"good": {"slot": SLOT}}}))
+  monkeypatch.setenv("STARPILOT_ZEROG_SLOT", SLOT)
+  monkeypatch.setattr(services, "current", lambda: tmp_path)
+  service = services.Service(pkg, tmp_path, tmp_path, worker_name="process")
+  try:
+    service.send({}, False, time.monotonic())
+    while service.deadline:
+      service.collect(time.monotonic())
+      time.sleep(.01)
+    first, second = panels.panels(tmp_path)[0]["workers"]
+    assert "errorTail" not in first and second["errorTail"].endswith("ValueError: bad sample")
+  finally:
+    service.stop()
 
 
 def test_worker_pair_handoff_and_recovery(tmp_path, monkeypatch):

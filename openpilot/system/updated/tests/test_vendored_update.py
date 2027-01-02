@@ -638,6 +638,30 @@ class TestVendoredUpdate(unittest.TestCase):
     self.assertNotIn(BRANCH, receipts)
     self.assertEqual(self.updater.params.values['UpdaterOSUpdate'], {})
 
+  @unittest.skipIf(os.geteuid() == 0, "root can unlink files from a read-only directory")
+  def test_update_skips_unwritable_bytecode_only(self):
+    cache = self.merged / "panda" / "__pycache__"
+    cache.mkdir()
+    bytecode = cache / "__init__.cpython-312.pyc"
+    bytecode.write_bytes(b"stale")
+    cache.chmod(0o555)
+    self.addCleanup(cache.chmod, 0o755)
+    (self.source / "ready.txt").write_text("updated")
+    self.commit_source("New version")
+    self.assertTrue(self.updater.fetch_update())
+    self.assertTrue(bytecode.exists())
+    self.assertFalse((self.finalized / bytecode.relative_to(self.merged)).exists())
+    self.assertEqual((self.finalized / "ready.txt").read_text(), "updated")
+    self.assertTrue((self.finalized / ".overlay_consistent").exists())
+    self.assertEqual(sum(cmd[:2] == ["git", "clean"] for cmd in self.commands), 2)
+
+  def test_cleanup_does_not_ignore_other_failures(self):
+    error = subprocess.CalledProcessError(1, ["git", "clean", "-xdff"], output=b"warning: failed to remove config: Permission denied")
+    with patch.object(self.updated, "run", side_effect=error) as run:
+      with self.assertRaises(subprocess.CalledProcessError):
+        self.updated.clean_overlay(None)
+      run.assert_called_once()
+
   def test_vendored_fetch_and_finalize(self):
     (self.source / "panda" / "README.md").write_text("Updated ordinary tracked source\n")
     target = self.commit_source("Update dependency source atomically")

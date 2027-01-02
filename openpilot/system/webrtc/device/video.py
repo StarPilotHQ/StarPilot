@@ -1,5 +1,6 @@
 import asyncio
 from dataclasses import dataclass
+import math
 import struct
 import time
 
@@ -8,6 +9,8 @@ from teleoprtc.tracks import TiciVideoStreamTrack
 from openpilot.cereal import messaging
 from openpilot.common.realtime import DT_MDL
 from openpilot.common.params import Params
+from openpilot.common.swaglog import cloudlog
+from openpilot.starpilot.galaxy.camera_request import request_camera
 
 
 # v4l2 buffer flag marking an encoded keyframe (linux/videodev2.h)
@@ -37,9 +40,14 @@ class LiveStreamVideoStreamTrack(TiciVideoStreamTrack):
     "road": "livestreamNarrowRoadEncodeData",
   }
 
+  # parked Sentry leaves these off until someone watches them
+  optional_cameras = {"driver": "cabin", "road": "narrow"}
+
   def __init__(self, camera_type: str, video_enabled: bool = True):
     super().__init__(camera_type, DT_MDL)
 
+    self._camera = camera_type
+    self._camera_requested_at = -math.inf
     self._sock = self._make_sock(camera_type)
     self._pts = 0
     self._t0_ns = time.monotonic_ns()
@@ -56,7 +64,18 @@ class LiveStreamVideoStreamTrack(TiciVideoStreamTrack):
     return messaging.sub_sock(self.camera_to_sock_mapping[camera_type], conflate=True)
 
   def switch_camera(self, camera_type: str) -> None:
+    self._camera = camera_type
+    self._camera_requested_at = -math.inf
     self._sock = self._make_sock(camera_type)
+
+  def _keep_camera(self) -> None:
+    now = time.monotonic()
+    if self._camera in self.optional_cameras and now - self._camera_requested_at >= 10:
+      self._camera_requested_at = now
+      try:
+        request_camera(self.optional_cameras[self._camera])
+      except OSError:
+        cloudlog.exception("live camera request failed")
 
   def enable(self, enabled: bool):
     self.video_enabled = enabled
@@ -87,6 +106,7 @@ class LiveStreamVideoStreamTrack(TiciVideoStreamTrack):
         await asyncio.sleep(0.005)
         continue
 
+      self._keep_camera()
       assert self._sock is not None
       msg = messaging.recv_one_or_none(self._sock)
       if msg is not None:

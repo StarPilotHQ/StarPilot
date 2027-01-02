@@ -60,6 +60,12 @@ static void process_can(uint8_t number) {
         source += power[power.index('#ifdef PANDA_HKG_REMOTE_START'):power.index('void enable_can_transceivers')]
         if driver == 'fdcan' and not hkg:
           comms = (ROOT / 'panda/board/main_comms.h').read_text()
+          main = (ROOT / 'panda/board/main.c').read_text()
+          modes = (ROOT / 'opendbc_repo/opendbc/safety/declarations.h').read_text()
+          source += ''.join(line for line in modes.splitlines(keepends=True) if line.startswith('#define SAFETY_'))
+          source += function(main, 'bool is_car_safety_mode(uint16_t mode)') + '\n'
+          source += 'static struct { uint16_t current_safety_mode; } safety;\n'
+          source += 'void set_driving(bool active) { safety.current_safety_mode = active ? SAFETY_HYUNDAI : SAFETY_SILENT; }\n'
           source += '#define STM32H7\n#define HW_TYPE_CUATRO 10U\nvoid set_power_save_state(bool enable);\n'
           source += 'void configure(unsigned hw_type, unsigned mask) { struct { unsigned param1, param2; } p = {1, mask}, *req = &p; switch (0xe7) {'
           source += comms[comms.index('case 0xe7:'):comms.index('case 0xe8:')] + '} }\n'
@@ -132,6 +138,18 @@ unsigned recovery_count(unsigned controller) { return can_health[controller].can
     for index in range(4):
       self.assertEqual(lib.transceiver_enabled(index), not saving or index == main or hkg and index == hkg_transceiver)
     self.assertEqual(lib.saving(), saving)
+
+  def test_car_mode_rejects_power_save(self):
+    lib = self.libs['fdcan', False]
+    lib.reset(False, False)
+    try:
+      lib.set_driving(True)
+      lib.configure(10, 0)
+      self.check_state(lib, False, False, False)
+    finally:
+      lib.set_driving(False)
+    lib.configure(10, 0)
+    self.check_state(lib, False, True, False)
 
   def test_raven_standby_after_parking_and_reconnect(self):
     lib = self.libs['fdcan', False]

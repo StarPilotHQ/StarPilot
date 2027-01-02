@@ -1,17 +1,17 @@
 #pragma once
 #include "board/safety_engine.h"
 
-void board_can_send(CANPacket_t *packet, uint8_t bus, bool skip);
+void board_can_send(CANPacket_t *to_push, uint8_t bus_number, bool skip_tx_hook);
 
 static volatile bool redundancy_fault = false;
 
 static bool consistent(bool agree) {
-  if (!agree || !dual_secondary.matches(controls_allowed, current_safety_mode, current_safety_param, relay_malfunction)) {
+  if (!agree || !bindings_valid() || !dual_secondary.matches(safety.controls_allowed, safety.current_safety_mode, safety.current_safety_param, safety.relay_malfunction)) {
     redundancy_fault = true;
   }
   if (redundancy_fault) {
-    controls_allowed = false;
-    aol_host_axis_mask = 0U;
+    safety.controls_allowed = false;
+    safety.aol_host_axis_mask = 0U;
   }
   return !redundancy_fault;
 }
@@ -65,11 +65,13 @@ static int paired_forward(const CANPacket_t *msg, CANPacket_t *out, bool *replac
   return consistent(same) ? primary : -1;
 }
 
+static bool safety_state_matches(void);
+
 static int paired_setup(uint16_t mode, uint16_t param) {
   uint32_t now = board_microsecond_timer_get();
   int secondary = dual_secondary.setup(mode, param, now);
   int primary = run_setup(mode, param, now);
-  bool matched = consistent(primary == secondary);
+  bool matched = consistent((primary == secondary) && safety_state_matches());
   return (matched || (mode == SAFETY_SILENT)) ? primary : -1;
 }
 
@@ -99,14 +101,20 @@ static void paired_heartbeat(bool engaged) {
   set_engaged(engaged);
 }
 
+static bool safety_field_matches(unsigned int i) {
+  const uint8_t *a = state_fields[i].address;
+  const uint8_t *b = dual_secondary.fields[i].address;
+  bool same = state_fields[i].size == dual_secondary.fields[i].size;
+  for (unsigned int j = 0U; same && (j < state_fields[i].size); j++) {
+    same = a[j] == b[j];
+  }
+  return same;
+}
+
 static bool safety_state_matches(void) {
   bool same = true;
   for (unsigned int i = 0U; same && (i < (sizeof(state_fields) / sizeof(state_fields[0]))); i++) {
-    const uint8_t *a = state_fields[i].address;
-    const uint8_t *b = dual_secondary.fields[i].address;
-    for (unsigned int j = 0U; same && (j < state_fields[i].size); j++) {
-      same = a[j] == b[j];
-    }
+    same = safety_field_matches(i);
   }
   return same;
 }

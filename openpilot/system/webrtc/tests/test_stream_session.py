@@ -136,6 +136,18 @@ class TestStreamSession(OpenpilotTestCase):
       assert abs(i + packet.pts - (start_pts + (((time.monotonic_ns() - start_ns) * VIDEO_CLOCK_RATE) // 1_000_000_000))) < 450 #5ms
       assert bytes(packet) == b""
 
+  def test_watched_camera_is_kept_on_while_sentry_runs(self, mocker):
+    config = {"receive.return_value": messaging.new_message("livestreamNarrowRoadEncodeData").to_bytes()}
+    mocker.patch("msgq.SubSocket", spec=True, **config)
+    keep = mocker.patch("openpilot.system.webrtc.device.video.request_camera")
+    track = LiveStreamVideoStreamTrack("wideRoad")
+    self.loop.run_until_complete(track.recv())
+    keep.assert_not_called()
+    track.switch_camera("road")
+    for _ in range(3):
+      self.loop.run_until_complete(track.recv())
+    keep.assert_called_once_with("narrow")
+
   def test_stream_rejects_non_json_content_type(self):
     response = self.loop.run_until_complete(handle_get_stream(ServerState(), b"{}", "text/plain"))
 
