@@ -12,7 +12,13 @@ function run_agnos_updater {
   if python3 -c "import openpilot.system.ui.updater"; then
     python3 -m openpilot.system.ui.updater "$@"
   else
-    "$DIR/openpilot/common/hardware/comma/updater" "$@"
+    local dir="$DIR/openpilot/common/hardware/comma" libc
+    libc=$(getconf GNU_LIBC_VERSION 2>/dev/null || true)
+    if [[ "$libc" =~ ^glibc\ 2\.([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 38 )); then
+      "$dir/updater" "$@"
+    else
+      "$dir/legacy/updater" "$@"
+    fi
   fi
 }
 
