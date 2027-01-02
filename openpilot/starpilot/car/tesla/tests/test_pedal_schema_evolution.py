@@ -314,9 +314,11 @@ def test_additive_navigation_lanes_preserve_defaults_and_survive_incumbent_relay
 ])
 def test_reviewed_navigation_addition_does_not_allow_other_schema_changes(historical, reviewed_navigation_lane, tmp_path, before, after):
   source = Path(CEREAL_PATH, 'custom.capnp').read_text()
-  assert source.count(before) == 1
+  prefix, navigation = source.split('  struct Navigation {')
+  navigation, suffix = navigation.split('  phoneGps @3 :', 1)
+  assert navigation.count(before) == 1
   path = tmp_path / 'unreviewed-navigation.capnp'
-  path.write_text(source.replace(before, after))
+  path.write_text(prefix + '  struct Navigation {' + navigation.replace(before, after) + '  phoneGps @3 :' + suffix)
   parser = capnp.SchemaParser()
   changed = parser.load(str(path), imports=[CEREAL_PATH, str(files('opendbc') / 'car')])
   with pytest.raises(AssertionError):

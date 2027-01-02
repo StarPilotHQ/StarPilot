@@ -760,7 +760,7 @@
       },
       "new_storage": {
         "dataWordCount": 16,
-        "pointerCount": 7,
+        "pointerCount": 9,
         "preferredListEncoding": "inlineComposite",
         "isGroup": false,
         "discriminantCount": 0,
@@ -837,6 +837,84 @@
           "discriminantValue": 65535,
           "ordinal": {
             "explicit": 37
+          }
+        },
+        {
+          "slot": {
+            "offset": 7,
+            "type": {
+              "list": {
+                "elementType": {
+                  "struct": {
+                    "typeId": 16609288781645620466
+                  }
+                }
+              }
+            },
+            "defaultValue": {
+              "schemaValueHex": "000000000400000000000000020001000e0000000000000000000000000000000000000000000000"
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "navigationBranches",
+          "codeOrder": 38,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 38
+          }
+        },
+        {
+          "slot": {
+            "offset": 74,
+            "type": {
+              "uint8": null
+            },
+            "defaultValue": {
+              "uint8": 0
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "directionalLanes",
+          "codeOrder": 39,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 39
+          }
+        },
+        {
+          "slot": {
+            "offset": 8,
+            "type": {
+              "text": null
+            },
+            "defaultValue": {
+              "text": ""
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "turnLanes",
+          "codeOrder": 40,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 40
+          }
+        },
+        {
+          "slot": {
+            "offset": 227,
+            "type": {
+              "bool": null
+            },
+            "defaultValue": {
+              "bool": false
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "turnLanesAtNextJunction",
+          "codeOrder": 41,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 41
           }
         }
       ]
@@ -1310,6 +1388,176 @@
           "ordinal": {
             "explicit": 5
           }
+        }
+      ]
+    },
+    "0x83e5f5472aa434b0": {
+      "kind": "struct",
+      "before_name": "StarPilotCarControl.Navigation",
+      "after_name": "StarPilotCarControl.Navigation",
+      "old_field_count": 13,
+      "old_storage": {
+        "dataWordCount": 4,
+        "pointerCount": 7,
+        "preferredListEncoding": "inlineComposite",
+        "isGroup": false,
+        "discriminantCount": 0,
+        "discriminantOffset": 0
+      },
+      "new_storage": {
+        "dataWordCount": 5,
+        "pointerCount": 9,
+        "preferredListEncoding": "inlineComposite",
+        "isGroup": false,
+        "discriminantCount": 0,
+        "discriminantOffset": 0
+      },
+      "added_fields": [
+        {
+          "slot": {
+            "offset": 7,
+            "type": {
+              "text": null
+            },
+            "defaultValue": {
+              "text": ""
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "source",
+          "codeOrder": 13,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 13
+          }
+        },
+        {
+          "slot": {
+            "offset": 4,
+            "type": {
+              "uint64": null
+            },
+            "defaultValue": {
+              "uint64": 0
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "observationMonoTime",
+          "codeOrder": 14,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 14
+          }
+        },
+        {
+          "slot": {
+            "offset": 130,
+            "type": {
+              "bool": null
+            },
+            "defaultValue": {
+              "bool": false
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "distanceKnown",
+          "codeOrder": 15,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 15
+          }
+        },
+        {
+          "slot": {
+            "offset": 131,
+            "type": {
+              "bool": null
+            },
+            "defaultValue": {
+              "bool": false
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "totalsKnown",
+          "codeOrder": 16,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 16
+          }
+        },
+        {
+          "slot": {
+            "offset": 8,
+            "type": {
+              "text": null
+            },
+            "defaultValue": {
+              "text": ""
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "phoneCardState",
+          "codeOrder": 17,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 17
+          }
+        }
+      ]
+    },
+    "0xaa8ad10b494a5535": {
+      "kind": "struct",
+      "before_name": "AolAxisState.SafetyWire",
+      "after_name": "AolAxisState.SafetyWire",
+      "old_field_count": 16,
+      "old_storage": {
+        "dataWordCount": 5,
+        "pointerCount": 3,
+        "preferredListEncoding": "inlineComposite",
+        "isGroup": false,
+        "discriminantCount": 0,
+        "discriminantOffset": 0
+      },
+      "new_storage": {
+        "dataWordCount": 5,
+        "pointerCount": 3,
+        "preferredListEncoding": "inlineComposite",
+        "isGroup": false,
+        "discriminantCount": 0,
+        "discriminantOffset": 0
+      },
+      "added_fields": [
+        {
+          "slot": {
+            "offset": 13,
+            "type": {
+              "bool": null
+            },
+            "defaultValue": {
+              "bool": false
+            },
+            "hadExplicitDefault": false
+          },
+          "name": "teslaCoopTakeover",
+          "codeOrder": 16,
+          "discriminantValue": 65535,
+          "ordinal": {
+            "explicit": 16
+          }
+        }
+      ]
+    },
+    "0xf2b4452cefd6d128": {
+      "kind": "enum",
+      "before_name": "MapdOut.GpsSource",
+      "after_name": "MapdOut.GpsSource",
+      "old_field_count": 4,
+      "old_storage": {},
+      "new_storage": {},
+      "added_enumerants": [
+        {
+          "name": "phone",
+          "codeOrder": 4
         }
       ]
     }
