@@ -37,12 +37,12 @@ def test_missing_platform_ecu_cannot_fall_back_to_partial_fuzzy(car, missing_ecu
 @pytest.mark.parametrize('ecu', REQUIRED)
 @pytest.mark.parametrize('allow_exact', (True, False), ids=('exact-enabled', 'fuzzy-only'))
 def test_foreign_version_appended_to_valid_ecu_rejects_mixed_observation(car, ecu, allow_exact):
-  peer = CARS[1] if car == CARS[0] else CARS[0]
   live = records(car)
   target = next(record for record in live if record.ecu == ecu)
-  foreign = next(record for record in records(peer) if record.ecu == ecu)
-  foreign.fwVersion = next(version for version in FW_VERSIONS[peer][ecu, foreign.address, None]
-                           if version not in FW_VERSIONS[car][ecu, target.address, None])
+  key = (ecu, target.address, None)
+  peer = next(other for other in CARS if set(FW_VERSIONS[other][key]) - set(FW_VERSIONS[car][key]))
+  foreign = next(record for record in records(peer, all_versions=True)
+                 if record.ecu == ecu and record.fwVersion not in FW_VERSIONS[car][key])
   assert foreign.address == target.address and foreign.fwVersion != target.fwVersion
   assert foreign.fwVersion not in FW_VERSIONS[car][ecu, target.address, None]
   live.append(foreign)
