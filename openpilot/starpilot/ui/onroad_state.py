@@ -4,7 +4,7 @@ The producer owns freshness and units. A missing observation is never inferred
 from a zero-valued speed or a default-initialized message.
 """
 
-from openpilot.starpilot.ui.onroad_customization import PROFILES, default_document, offset, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import PROFILES, default_document, offset, placement, signal_prompt_placement, widget_size
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
@@ -24,7 +24,7 @@ from openpilot.starpilot.conditional_mode.policy import ModeChoice
 from openpilot.starpilot.ui.conditional_status import ConditionalDisplay
 from openpilot.starpilot.ui.traffic_status import TrafficDisplay
 from openpilot.starpilot.ui.developer_preview import OnroadVisualPreview
-from openpilot.starpilot.ui.navigation_state import NavigationDisplay
+from openpilot.starpilot.ui.navigation_state import AUTO_TURNS, NavigationDisplay
 from openpilot.starpilot.ui.live_developer_sidebar import DeveloperMetric
 from openpilot.starpilot.speed_limits.speed_domain import OffsetSchedule
 
@@ -272,6 +272,16 @@ class OnroadState:
         self.alert.size != AlertSize.NONE or self.alert.critical or self.alert.user_prompt or self.alert.visual_alert):
       return None
     return nav
+
+  def shown_signal_prompt(self, profile) -> NavigationDisplay | None:
+    nav = self.signal_prompt
+    if nav is None:
+      return None
+    placed = signal_prompt_placement(self.customization, profile)
+    return nav if placed["enabled"] and placed["turns" if nav.cue in AUTO_TURNS else "lanes"] else None
+
+  def signal_prompt_covers(self, profile) -> bool:
+    return self.shown_signal_prompt(profile) is not None and signal_prompt_placement(self.customization, profile)["size"] == "full"
 
   @property
   def display_speed_mps(self) -> float | None:

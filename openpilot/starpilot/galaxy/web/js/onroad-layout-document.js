@@ -174,6 +174,7 @@ export function previewPoint(event, rect, profile) {
 // Legacy saved layouts retain this field even though the paired speed widget uses fixed alignment.
 export const SPEED_ALIGNMENTS = ["left", "center", "right"]
 // Android Auto display switches, independent of the comma screen's preferences.
+export const PROMPT_TOGGLES = ["turns", "lanes", "chime"]
 export const PROJECTION_DISPLAY_SWITCHES = ["blindSpotBorder", "signalBorder", "blindSpotCamera", "hidePersonalityAlerts", "wheelPedalFeedback", "leadIndicator", "mapNorthUp"]
 
 export function validDocument(document, metadata) {
@@ -233,7 +234,7 @@ export function validDocument(document, metadata) {
       const resizable = widget.resizable, box = widget.box, opacity = widget.opacity
       const rotate = wheelRotationAvailable(widget, name, metadata?.projection === true) && object(position) && Object.hasOwn(position, "rotate")
       return keysEqual(position, ["x", "y", "enabled", ...(resizable ? ["size"] : []), ...(box ? ["width", "height"] : []),
-        ...(widget.kind === "uniden_alerts" ? ["transparency", "hide_when_no_alert", "scale"] : []), ...(opacity ? ["opacity"] : []), ...(widget.iconSize ? ["display"] : []), ...(widget.backgroundToggle ? ["background"] : []), ...(widget.collapseToggle ? ["collapse"] : []), ...(widget.bluetoothToggle ? ["bluetooth"] : []), ...(widget.wifiNameHeight ? ["wifiName"] : []), ...(widget.sizes ? ["size"] : []), ...(widget.scale ? ["scale"] : []), ...(rotate ? ["rotate"] : [])]) &&
+        ...(widget.kind === "uniden_alerts" ? ["transparency", "hide_when_no_alert", "scale"] : []), ...(opacity ? ["opacity"] : []), ...(widget.iconSize ? ["display"] : []), ...(widget.backgroundToggle ? ["background"] : []), ...(widget.collapseToggle ? ["collapse"] : []), ...(widget.bluetoothToggle ? ["bluetooth"] : []), ...(widget.wifiNameHeight ? ["wifiName"] : []), ...(widget.promptToggles ? PROMPT_TOGGLES : []), ...(widget.sizes ? ["size"] : []), ...(widget.scale ? ["scale"] : []), ...(rotate ? ["rotate"] : [])]) &&
         (!rotate || typeof position.rotate === "boolean") &&
         (widget.kind !== "uniden_alerts" || (Number.isInteger(position.transparency) && position.transparency >= 0 &&
           position.transparency <= 100 && typeof position.hide_when_no_alert === "boolean" &&
@@ -243,6 +244,7 @@ export function validDocument(document, metadata) {
         (!widget.collapseToggle || typeof position.collapse === "boolean") &&
         (!widget.bluetoothToggle || typeof position.bluetooth === "boolean") &&
         (!widget.wifiNameHeight || typeof position.wifiName === "boolean") &&
+        (!widget.promptToggles || PROMPT_TOGGLES.every(key => typeof position[key] === "boolean")) &&
         (!widget.sizes || Object.hasOwn(widget.sizes, position.size)) &&
         (!widget.scale || (Number.isInteger(position.scale) && position.scale >= widget.scale.min && position.scale <= widget.scale.max)) &&
         (!opacity || (Number.isInteger(position.opacity) && position.opacity >= opacity.min && position.opacity <= opacity.max)) &&
@@ -314,8 +316,10 @@ export function validSnapshot(data) {
         !positive(area.width) || !positive(area.height) || area.x + area.width > profile.width ||
         area.y + area.height > profile.height || typeof widget.label !== "string" || typeof widget.kind !== "string" ||
         !positive(widget.width) || !positive(widget.height) || widget.width > area.width || widget.height > area.height) return false
-      if (widget.box && (!(widget.kind === "nav_map" || projection && ["nav_card", "pip_camera"].includes(widget.kind)) ||
-        (widget.kind === "nav_map" ? !object(widget.opacity) : !positive(widget.aspectRatio)) ||
+      const card = widget.kind === "zerog_card"
+      if (card && widget.shape != null && (widget.shape === "round" ? !widget.resizable || widget.box : widget.shape !== "rect" || !widget.box || widget.resizable)) return false
+      if (widget.box && (!(card && widget.shape === "rect" || widget.kind === "nav_map" || projection && ["nav_card", "pip_camera"].includes(widget.kind)) ||
+        (widget.kind === "nav_map" ? !object(widget.opacity) : !card && !positive(widget.aspectRatio)) ||
         ![widget.box.minWidth, widget.box.maxWidth, widget.box.minHeight, widget.box.maxHeight].every(Number.isInteger) ||
         widget.box.minWidth < 24 || widget.box.minHeight < 24 || widget.box.minWidth > widget.box.maxWidth ||
         widget.box.minHeight > widget.box.maxHeight || widget.box.maxWidth > area.width || widget.box.maxHeight > area.height)) return false
@@ -329,7 +333,8 @@ export function validSnapshot(data) {
       if (widget.collapseToggle != null && (!projection || widget.kind !== "now_playing" || widget.collapseToggle !== true)) return false
       if (widget.bluetoothToggle != null && (widget.kind !== "network_signal" || widget.bluetoothToggle !== true)) return false
       if (widget.wifiNameHeight != null && (widget.kind !== "network_signal" || !positive(widget.wifiNameHeight))) return false
-      if (widget.sizes != null && (!(projection && widget.kind === "now_playing" || widget.kind === "network_signal") || !object(widget.sizes) ||
+      if (widget.promptToggles != null && (widget.kind !== "signal_prompt" || widget.promptToggles !== true)) return false
+      if (widget.sizes != null && (!(projection && widget.kind === "now_playing" || ["network_signal", "signal_prompt"].includes(widget.kind)) || !object(widget.sizes) ||
         !Object.values(widget.sizes).every(size => Array.isArray(size) && size.length === 2 && size.every(positive) &&
           size[0] <= area.width && size[1] <= area.height))) return false
       if (widget.scale != null && (!(["network_signal", "cruise_limits"].includes(widget.kind) || widget.kind === "current_speed" && name === "large") || (widget.kind === "network_signal" && !widget.sizes) || !object(widget.scale) ||
@@ -337,7 +342,7 @@ export function validSnapshot(data) {
         widget.scale.max > (["cruise_limits", "current_speed"].includes(widget.kind) ? 150 : 100) || widget.scale.min > widget.scale.default || widget.scale.default > widget.scale.max)) return false
       if (widget.backgroundToggle != null && (!projection || !["nav_home", "nav_work", "bookmark", "car_exit"].includes(widget.kind) ||
         widget.backgroundToggle !== true || !widget.opacity)) return false
-      if (widget.resizable && (!["steering_wheel", "driver_monitor"].includes(widget.kind) || !Number.isInteger(widget.resizable.min) ||
+      if (widget.resizable && (!(card && widget.shape === "round") && !["steering_wheel", "driver_monitor"].includes(widget.kind) || !Number.isInteger(widget.resizable.min) ||
         !Number.isInteger(widget.resizable.default) || !Number.isInteger(widget.resizable.max) ||
         widget.resizable.default !== widget.width || widget.width !== widget.height ||
         widget.resizable.min < 24 || widget.resizable.max > area.width || widget.resizable.max > area.height ||

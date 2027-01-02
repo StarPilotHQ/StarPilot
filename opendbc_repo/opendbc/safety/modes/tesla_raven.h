@@ -37,16 +37,16 @@ static void tesla_raven_rx_hook(const CANPacket_t *msg) {
       UPDATE_VEHICLE_SPEED(((msg->data[6] | (msg->data[5] << 8)) * 0.01F) * KPH_TO_MS);
     }
     if (tesla_raven_pt && (msg->addr == 0x106U)) {
-      gas_pressed = msg->data[6] != 0U;
+      safety.gas_pressed = msg->data[6] != 0U;
     }
     if (msg->addr == (tesla_raven_pt ? 0x1F8U : 0x20AU)) {
-      brake_pressed = ((msg->data[0] >> 2) & 3U) != 1U;
+      safety.brake_pressed = ((msg->data[0] >> 2) & 3U) != 1U;
     }
     if (msg->addr == (tesla_raven_pt ? 0x256U : 0x368U)) {
       const int state = msg->data[1] >> 4;
       const bool engaged = (state == 2) || (state == 3) || (state == 4) || (state == 6) || (state == 7);
-      vehicle_moving = state != 3;
-      acc_main_on = (state == 1) || engaged;
+      safety.vehicle_moving = state != 3;
+      safety.acc_main_on = (state == 1) || engaged;
       pcm_cruise_check(engaged);
     }
   }
@@ -93,14 +93,14 @@ static safety_config tesla_raven_init(uint16_t param) {
     {.msg = {{0x488, 2, 4, 50U, .ignore_quality_flag = true, .max_counter = 15U}, {0}, {0}}},
     {.msg = {{0x27D, 2, 3, 10U, .ignore_quality_flag = true, .max_counter = 15U}, {0}, {0}}},
   };
-  static RxCheck pt_rx[] = {
-    {.msg = {{0x106, 0, 8, 100U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
-    {.msg = {{0x1F8, 0, 8, 50U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
-    {.msg = {{0x256, 0, 8, 10U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
-    {.msg = {{0x2BF, 2, 8, 25U, .ignore_quality_flag = true, .max_counter = 7U}, {0}, {0}}},
-  };
   safety_config cfg = BUILD_SAFETY_CFG(steer_rx, STEER_TX);
   if (tesla_raven_pt) {
+    static RxCheck pt_rx[] = {
+      {.msg = {{0x106, 0, 8, 100U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
+      {.msg = {{0x1F8, 0, 8, 50U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
+      {.msg = {{0x256, 0, 8, 10U, .ignore_quality_flag = true, .ignore_checksum = true, .ignore_counter = true}, {0}, {0}}},
+      {.msg = {{0x2BF, 2, 8, 25U, .ignore_quality_flag = true, .max_counter = 7U}, {0}, {0}}},
+    };
     cfg = BUILD_SAFETY_CFG(pt_rx, PT_TX);
   }
   return cfg;

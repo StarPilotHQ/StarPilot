@@ -61,17 +61,17 @@ fault_addr = 0x38003FF0;
 fault_pc = 0x38003FEC;
 
 _estack = 0x20020000;    /* end of RAM */
-_dtcmram_start = ORIGIN(DTCMRAM);
-_dtcmram_end = ORIGIN(DTCMRAM) + LENGTH(DTCMRAM);
-_sram12_start = ORIGIN(SRAM12);
-_sram12_end = ORIGIN(SRAM12) + LENGTH(SRAM12);
-_sram4_start = ORIGIN(SRAM4);
-_sram4_end = ORIGIN(SRAM4) + LENGTH(SRAM4);
-_axisram_start = ORIGIN(AXISRAM);
-_axisram_end = ORIGIN(AXISRAM) + LENGTH(AXISRAM);
-_itcmram_start = ORIGIN(ITCMRAM);
-_itcmram_end = ORIGIN(ITCMRAM) + LENGTH(ITCMRAM);
-_app_start = 0x08020000; /* Reserve Sector 0(128K) for bootloader */
+dtcmram_start = ORIGIN(DTCMRAM);
+dtcmram_end = ORIGIN(DTCMRAM) + LENGTH(DTCMRAM);
+sram12_start = ORIGIN(SRAM12);
+sram12_end = ORIGIN(SRAM12) + LENGTH(SRAM12);
+sram4_start = ORIGIN(SRAM4);
+sram4_end = ORIGIN(SRAM4) + LENGTH(SRAM4);
+axisram_start = ORIGIN(AXISRAM);
+axisram_end = ORIGIN(AXISRAM) + LENGTH(AXISRAM);
+itcmram_start = ORIGIN(ITCMRAM);
+itcmram_end = ORIGIN(ITCMRAM) + LENGTH(ITCMRAM);
+app_start = 0x08020000; /* Reserve Sector 0(128K) for bootloader */
 
 /* Generate a link error if heap and stack don't fit into RAM */
 _Min_Heap_Size = 0x200;      /* required amount of heap  */
@@ -168,14 +168,28 @@ SECTIONS
     _sdata = .;        /* create a global symbol at data start */
 
     /* safety state, one MPU region, see board/stm32h7/llmpu.h */
-    . = ALIGN(64);
+    . = ALIGN(4096);
     _ssafety = .;
-    *(.data.controls_allowed .bss.controls_allowed)
-    *(.data.current_safety_mode .bss.current_safety_mode)
-    *(.data.current_safety_param .bss.current_safety_param)
     *(.data.current_hooks .bss.current_hooks)
     *(.data.current_safety_config .bss.current_safety_config)
-    . = ALIGN(64);
+    *(.data.safety_a .bss.safety_a)
+    _secondary_safety = .;
+    *(.data.safety_b .bss.safety_b)
+    _end_secondary_safety = .;
+    *(.data.vehicle_speed .bss.vehicle_speed)
+    *(.data.vehicle_speed_2 .bss.vehicle_speed_2)
+    *(.data.curvature_state .bss.curvature_state)
+    *(.data.ford_bp_lateral .bss.ford_bp_lateral)
+    *(.data.ford_bp_pinion_curvature .bss.ford_bp_pinion_curvature)
+    *(.data.ford_bp_angle_mode_engaged .bss.ford_bp_angle_mode_engaged)
+    *(.data.ford_bp_shadow_curvature_raw .bss.ford_bp_shadow_curvature_raw)
+    *(.data.desired_path_angle_last .bss.desired_path_angle_last)
+    *(.data.desired_path_offset_last .bss.desired_path_offset_last)
+    *(.data.ford_bp_pinion_params .bss.ford_bp_pinion_params)
+    *(.data.bindings .bss.bindings)
+    *(.data.aol_policy .bss.aol_policy)
+    *(.data.redundancy_fault .bss.redundancy_fault)
+    . = ALIGN(4096);
     _esafety = .;
 
     *(.data)           /* .data sections */
@@ -209,18 +223,17 @@ SECTIONS
     PROVIDE ( end = . );
     PROVIDE ( _end = . );
     . = ALIGN(512);
-    _stack_guard = .;
+    stack_guard = .;
     . = . + 512;
-    _stack_guard_end = .;
+    stack_guard_end = .;
     . = . + _Min_Heap_Size;
     . = . + _Min_Stack_Size;
     . = ALIGN(8);
   } >DTCMRAM
 
-  ASSERT((_esafety - _ssafety) <= 64, "safety state doesn't fit its MPU region")
-  ASSERT(DEFINED(controls_allowed) ? (controls_allowed >= _ssafety && controls_allowed < _esafety) : !DEFINED(safety_tx_hook), "controls_allowed not in the MPU region")
-  ASSERT(DEFINED(current_safety_mode) ? (current_safety_mode >= _ssafety && current_safety_mode < _esafety) : !DEFINED(safety_tx_hook), "current_safety_mode not in the MPU region")
-  ASSERT(DEFINED(current_safety_param) ? (current_safety_param >= _ssafety && current_safety_param < _esafety) : !DEFINED(safety_tx_hook), "current_safety_param not in the MPU region")
+  ASSERT((_esafety - _ssafety) <= 4096, "safety copies exceed MPU region")
+  ASSERT(DEFINED(safety_a) ? (safety_a >= _ssafety && safety_a + 6 <= _ssafety + 64) : !DEFINED(safety_tx_hook), "safety authority outside MPU snapshot")
+  ASSERT(DEFINED(dual_secondary) ? (_secondary_safety < _end_secondary_safety && _end_secondary_safety <= _esafety) : 1, "secondary safety outside MPU region")
   ASSERT(DEFINED(current_safety_config) ? (current_safety_config >= _ssafety && current_safety_config < _esafety) : !DEFINED(safety_tx_hook), "current_safety_config not in the MPU region")
 
   .itcmram (NOLOAD) :

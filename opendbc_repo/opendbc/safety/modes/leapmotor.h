@@ -108,18 +108,18 @@ static void leapmotor_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == LEAPMOTOR_WHEEL_SPEEDS) {
       // four 16-bit little-endian wheel speeds at 0.01 km/h: FL, FR, RL, RR
       uint32_t sum = GET_BYTES_LE(msg, 2, 2) + GET_BYTES_LE(msg, 4, 2) + GET_BYTES_LE(msg, 6, 2) + GET_BYTES_LE(msg, 8, 2);
-      vehicle_moving = sum > 0U;
+      safety.vehicle_moving = sum > 0U;
       UPDATE_VEHICLE_SPEED((sum / 4.0) * 0.01 * KPH_TO_MS);
     }
 
     if (msg->addr == LEAPMOTOR_EPS_STEERING) {
       int angle_meas_new = LEAPMOTOR_ANGLE_CENTER - (int)GET_BYTES_LE(msg, 3, 2);
-      update_sample(&angle_meas, angle_meas_new);
+      update_sample(&safety.angle_meas, angle_meas_new);
     }
 
     if (msg->addr == LEAPMOTOR_VEHICLE_STATE) {
-      gas_pressed = msg->data[11] > 0U;           // ACCEL_PEDAL
-      brake_pressed = GET_BIT(msg, 99U);          // BRAKE_PRESSED
+      safety.gas_pressed = msg->data[11] > 0U;           // ACCEL_PEDAL
+      safety.brake_pressed = GET_BIT(msg, 99U);          // BRAKE_PRESSED
     }
 
     if (msg->addr == LEAPMOTOR_POWERTRAIN_STATE) {
@@ -182,7 +182,7 @@ static bool leapmotor_tx_hook(const CANPacket_t *msg) {
       // with the accelerator released, as longitudinal_accel_checks() wants: the panda sees a press one frame before
       // openpilot can hand back to the stock ACC, and a blocked ADAS_LKA cancels the stock ACC. The car follows the
       // pedal over any ACC request anyway, as with the camera's own requests, which it keeps sending for a few frames.
-      bool own_accel_ok = controls_allowed && !safety_max_limit_check(accel, 140, 30);
+      bool own_accel_ok = safety.controls_allowed && !safety_max_limit_check(accel, 140, 30);
       bool inactive = accel == LEAPMOTOR_ACCEL_INACTIVE;
       if (!leapmotor_is_camera_accel(accel) && !own_accel_ok && !inactive) {
         tx = false;

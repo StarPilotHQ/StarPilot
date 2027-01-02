@@ -20,16 +20,16 @@ static uint32_t chrysler_hold_stock_timestamp;
 
 static bool chrysler_hold_ready(void) {
   const uint32_t now = microsecond_timer_get();
-  bool healthy = !safety_rx_checks_invalid;
+  bool healthy = !safety.safety_rx_checks_invalid;
   for (int i = 0; i < current_safety_config.rx_checks_len; i++) {
-    const RxStatus *status = &rx_status[i];
+    const RxStatus *status = &safety.rx_status[i];
     healthy &= status->msg_seen && status->valid_checksum && status->valid_quality_flag &&
                (status->wrong_counters < MAX_WRONG_COUNTERS) && !status->lagging &&
                (safety_get_ts_elapsed(now, status->last_timestamp) <= 1000000U);
   }
   return chrysler_jeep_hold && healthy && chrysler_hold_gear_seen && chrysler_hold_drive &&
          safety_get_ts_elapsed(now, chrysler_hold_gear_timestamp) <= 100000U &&
-         safety_get_ts_elapsed(now, chrysler_hold_stock_timestamp) <= 100000U && acc_main_on && !vehicle_moving && !gas_pressed && !brake_pressed &&
+         safety_get_ts_elapsed(now, chrysler_hold_stock_timestamp) <= 100000U && safety.acc_main_on && !safety.vehicle_moving && !safety.gas_pressed && !safety.brake_pressed &&
          ((chrysler_hold_stock[5] & 0xC0U) == 0U);
 }
 
@@ -42,11 +42,11 @@ static void chrysler_rx_hook(const CANPacket_t *msg) {
   // Measured EPS torque
   if (msg_matches(msg, CHRYSLER_ADDR(EPS_2), 0U)) {
     int torque_meas_new = ((msg->data[4] & 0x7U) << 8) + msg->data[5] - 1024U;
-    update_sample(&torque_meas, torque_meas_new);
+    update_sample(&safety.torque_meas, torque_meas_new);
   }
 
   // enter controls on rising edge of ACC, exit controls on ACC off
-  const unsigned int das_3_bus = (chrysler_platform == CHRYSLER_PACIFICA) ? 0U : 2U;
+  const unsigned int das_3_bus = (safety_setup.chrysler_platform == CHRYSLER_PACIFICA) ? 0U : 2U;
   if (msg_matches(msg, CHRYSLER_ADDR(DAS_3), das_3_bus)) {
     bool cruise_engaged = GET_BIT(msg, 21U);
     pcm_cruise_check(cruise_engaged);
@@ -54,7 +54,7 @@ static void chrysler_rx_hook(const CANPacket_t *msg) {
       chrysler_hold_stock_timestamp = microsecond_timer_get();
       const bool previous_active = (chrysler_hold_stock[2] & 0x20U) != 0U;
       if (cruise_engaged && !previous_active) { chrysler_hold_cancelled = false; }
-      acc_main_on = GET_BIT(msg, 20U);
+      safety.acc_main_on = GET_BIT(msg, 20U);
       for (int i = 0; i < 8; i++) { chrysler_hold_stock[i] = msg->data[i]; }
       const unsigned int raw_decel = ((msg->data[2] & 0xFU) << 8) | msg->data[3];
       if (chrysler_hold_ready() && !chrysler_hold_cancelled && cruise_engaged && (raw_decel < 3173U)) {
@@ -65,23 +65,23 @@ static void chrysler_rx_hook(const CANPacket_t *msg) {
 
   // TODO: use the same message for both
   // update vehicle moving
-  if ((chrysler_platform != CHRYSLER_PACIFICA) && msg_matches(msg, CHRYSLER_ADDR(ESP_8), 0U)) {
-    vehicle_moving = ((msg->data[4] << 8) + msg->data[5]) != 0U;
+  if ((safety_setup.chrysler_platform != CHRYSLER_PACIFICA) && msg_matches(msg, CHRYSLER_ADDR(ESP_8), 0U)) {
+    safety.vehicle_moving = ((msg->data[4] << 8) + msg->data[5]) != 0U;
   }
-  if ((chrysler_platform == CHRYSLER_PACIFICA) && msg_matches(msg, 514U, 0U)) {
+  if ((safety_setup.chrysler_platform == CHRYSLER_PACIFICA) && msg_matches(msg, 514U, 0U)) {
     int speed_l = (msg->data[0] << 4) + (msg->data[1] >> 4);
     int speed_r = (msg->data[2] << 4) + (msg->data[3] >> 4);
-    vehicle_moving = (speed_l | speed_r) != 0;
+    safety.vehicle_moving = (speed_l | speed_r) != 0;
   }
 
   // exit controls on rising edge of gas press
   if (msg_matches(msg, CHRYSLER_ADDR(ECM_5), 0U)) {
-    gas_pressed = msg->data[0U] != 0U;
+    safety.gas_pressed = msg->data[0U] != 0U;
   }
 
   // exit controls on rising edge of brake press
   if (msg_matches(msg, CHRYSLER_ADDR(ESP_1), 0U)) {
-    brake_pressed = ((msg->data[0U] & 0xFU) >> 2U) == 1U;
+    safety.brake_pressed = ((msg->data[0U] & 0xFU) >> 2U) == 1U;
   }
   if (chrysler_jeep_hold && !chrysler_hold_ready()) { chrysler_hold_armed = false; }
 }
@@ -140,14 +140,14 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
 
   // STEERING
   if (msg->addr == CHRYSLER_ADDR(LKAS_COMMAND)) {
-    int start_byte = (chrysler_platform == CHRYSLER_PACIFICA) ? 0 : 1;
+    int start_byte = (safety_setup.chrysler_platform == CHRYSLER_PACIFICA) ? 0 : 1;
     int desired_torque = ((msg->data[start_byte] & 0x7U) << 8) | msg->data[start_byte + 1];
     desired_torque -= 1024;
 
-    const TorqueSteeringLimits limits = (chrysler_platform == CHRYSLER_PACIFICA) ? CHRYSLER_STEERING_LIMITS :
-                                        (chrysler_platform == CHRYSLER_RAM_DT) ? CHRYSLER_RAM_DT_STEERING_LIMITS : CHRYSLER_RAM_HD_STEERING_LIMITS;
+    const TorqueSteeringLimits limits = (safety_setup.chrysler_platform == CHRYSLER_PACIFICA) ? CHRYSLER_STEERING_LIMITS :
+                                        (safety_setup.chrysler_platform == CHRYSLER_RAM_DT) ? CHRYSLER_RAM_DT_STEERING_LIMITS : CHRYSLER_RAM_HD_STEERING_LIMITS;
 
-    bool steer_req = (chrysler_platform == CHRYSLER_PACIFICA) ? GET_BIT(msg, 4U) : (msg->data[3] & 0x7U) == 2U;
+    bool steer_req = (safety_setup.chrysler_platform == CHRYSLER_PACIFICA) ? GET_BIT(msg, 4U) : (msg->data[3] & 0x7U) == 2U;
     if (steer_torque_cmd_checks(desired_torque, steer_req, limits)) {
       tx = false;
     }
@@ -165,9 +165,9 @@ static bool chrysler_tx_hook(const CANPacket_t *msg) {
     }
     const bool hold_resume = chrysler_hold_armed && chrysler_hold_ready() && ((chrysler_hold_stock[2] & 0x20U) == 0U) &&
                              (chrysler_get_checksum(msg) == chrysler_compute_checksum(msg));
-    const bool allowed = is_cancel || (is_resume && (controls_allowed || hold_resume)) ||
-                         ((is_accel || is_decel) && chrysler_pacifica_eco && controls_allowed &&
-                          cruise_engaged_prev && !gas_pressed && !brake_pressed &&
+    const bool allowed = is_cancel || (is_resume && (safety.controls_allowed || hold_resume)) ||
+                         ((is_accel || is_decel) && chrysler_pacifica_eco && safety.controls_allowed &&
+                          safety.cruise_engaged_prev && !safety.gas_pressed && !safety.brake_pressed &&
                           (chrysler_get_checksum(msg) == chrysler_compute_checksum(msg)));
     if (!allowed) {
       tx = false;
@@ -264,15 +264,15 @@ static safety_config chrysler_init(uint16_t param) {
   bool enable_ram_dt = GET_FLAG(param, CHRYSLER_PARAM_RAM_DT);
 
   if (enable_ram_dt) {
-    chrysler_platform = CHRYSLER_RAM_DT;
+    safety_setup.chrysler_platform = CHRYSLER_RAM_DT;
     ret = BUILD_SAFETY_CFG(chrysler_ram_dt_rx_checks, CHRYSLER_RAM_DT_TX_MSGS);
 #ifdef ALLOW_DEBUG
   } else if (enable_ram_hd) {
-    chrysler_platform = CHRYSLER_RAM_HD;
+    safety_setup.chrysler_platform = CHRYSLER_RAM_HD;
     ret = BUILD_SAFETY_CFG(chrysler_ram_hd_rx_checks, CHRYSLER_RAM_HD_TX_MSGS);
 #endif
   } else {
-    chrysler_platform = CHRYSLER_PACIFICA;
+    safety_setup.chrysler_platform = CHRYSLER_PACIFICA;
     chrysler_pacifica_eco = (param == CHRYSLER_PARAM_PACIFICA_HYBRID_ECO) ||
                            (param == (CHRYSLER_PARAM_PACIFICA_HYBRID_ECO | 8U));
     ret = BUILD_SAFETY_CFG(chrysler_rx_checks, CHRYSLER_TX_MSGS);

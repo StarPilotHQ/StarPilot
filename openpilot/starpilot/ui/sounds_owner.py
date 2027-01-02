@@ -62,8 +62,6 @@ class SoundsOwner:
         rows.append(FeatureRow(AUTO_PREFIX + key, "Use Auto " + label, "Follow ambient sound", source=saved.raw,
                                available=parked and saved.readable, repair_value="Auto"))
     rows.append(pack_row)
-    without_lateral_raw, without_lateral_readable = read_saved(self.params, BLINDSPOT_KEYS[1], 8)
-    without_lateral_on = without_lateral_readable and without_lateral_raw == b"1"
     for key, label, reason in (*DEPARTURE_TOGGLES,
       ("SLCConfirmationChime", "Speed Limit Changed Alert",
        "Play a chime when a new speed limit needs your confirmation. Automatic changes stay silent."),
@@ -72,12 +70,10 @@ class SoundsOwner:
       (BLINDSPOT_KEYS[1], "Blindspot Alert While Lateral Is Off",
        "Chimes once when signaling toward an occupied blind spot with steering assistance off or paused. " +
        "Works independently of Loud Blindspot Alert."),
-      (BLINDSPOT_KEYS[2], "Mute Blindspot Alert at Standstill",
-       "Mutes Blindspot Alert While Lateral Is Off when stopped or moving below 1 mph."),
     ):
       raw, readable = read_saved(self.params, key, 8)
       valid = readable and raw in (None, b"0", b"1")
-      row_available = parked and valid and (without_lateral_on if key == BLINDSPOT_KEYS[2] else True)
+      row_available = parked and valid
       rows.append(FeatureRow(key, label, ("On" if raw == b"1" else "Off") if valid else "Invalid saved value",
                              raw, ("Off", "On") if valid else (), available=row_available,
                              reason=reason, default_value="Off"))

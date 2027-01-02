@@ -2,6 +2,7 @@
 import hashlib
 import json
 import re
+import stat
 from pathlib import Path
 
 from openpilot.starpilot.software.zerog_plan import DRIVE_EVENTS as DRIVE_EVENTS, REF as REF, dependency as dependency, spec as spec
@@ -47,11 +48,20 @@ STREAMS = {
   "controls": ("selfdriveState", ("enabled", "active")),
 }
 AUDIO_EVENTS = ("engage", "disengage", "onroad", "offroad", "action", *DRIVE_EVENTS)
-EVENTS = ("startup", "tick", *AUDIO_EVENTS, "can", "message", *STREAMS)
+EVENTS = ("startup", "tick", *AUDIO_EVENTS, "can", "message", "shortcut", *STREAMS)
 SURFACES = ("home", "road", "galaxy", "galaxy.home", "galaxy.navigation", "galaxy.models", "galaxy.system", "galaxy.starport")
 ACCESS = ("storage", "network", "hardware", "audio", "driving", "python", "location", "vehicle", "navigation",
           "sensors", "actions", "display", "models", "can", "messages", "head_pose")
 ROOT_KEYS = {"version", "access", "views", "service", "workers", "bindings", "imports", "exports", "models", "sounds", "style", "aliases"}
+
+
+def driving_binding(target):
+  """Permission disclosure for the resolved target, independent of the upload provider."""
+  return BINDINGS.get(target, target).startswith((
+    "opendbc.car.", "openpilot.selfdrive.car.", "openpilot.selfdrive.controls.", "openpilot.selfdrive.modeld.",
+    "openpilot.starpilot.car.", "openpilot.starpilot.navigation.", "openpilot.starpilot.aol.", "openpilot.starpilot.flm.",
+    "openpilot.starpilot.lateral.", "openpilot.starpilot.longitudinal.", "openpilot.starpilot.curve_speed.",
+  ))
 
 
 def require(ok, why):
@@ -63,10 +73,30 @@ def enabled(component, values):
   return "when" not in component or values.get(component["when"]) is True
 
 
-def secret_file(root, item, key):
-  # A changed module needs fresh credentials even if its public ID is unchanged.
-  scope = json.dumps([item["source"], item["id"], item["manifest"], key]).encode()
-  return root / "private" / hashlib.sha256(scope).hexdigest()
+def secret_file(root, item, key, *, legacy=False):
+  scope = [item["source"], item["id"]]
+  if legacy:
+    scope.append(item["manifest"])
+  return root / "private" / hashlib.sha256(json.dumps([*scope, key]).encode()).hexdigest()
+
+
+def secret_files(root, item):
+  """Map each declared private setting to its stable and legacy paths, in lookup order."""
+  return {r["id"]: (secret_file(root, item, r["id"]), secret_file(root, item, r["id"], legacy=True))
+          for r in item.get("settings", []) if r["type"] == "secret"}
+
+
+def saved_secret(paths):
+  # Services can start before Galaxy has migrated the currently installed manifest.
+  if paths[0].parent.is_symlink():
+    return None
+  for path in paths:
+    try:
+      info = path.lstat()
+    except FileNotFoundError:
+      continue
+    return path if stat.S_ISREG(info.st_mode) and info.st_size <= 4096 else None
+  return None
 
 
 def location(manifest):
@@ -81,6 +111,8 @@ def records(values, limit, pattern, message):
 
 def validate(item, files):
   ext = spec(item)
+  if type(ext) is dict and type(ext.get("version")) is int and ext["version"] > API:
+    raise ValueError("This module needs a newer ZeroG extension API. Update StarPilot and try again.")
   require(type(ext) is dict and not ext.keys() - ROOT_KEYS and type(ext.get("version")) is int and ext["version"] == API,
           "Expected extension version 1 with supported fields")
   require(len(json.dumps(ext).encode()) <= 24576, "Keep extension metadata under 24 KiB")
@@ -111,13 +143,21 @@ def validate(item, files):
     needed.add("storage")
   service = ext.get("service")
   if service is not None:
-    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe"}
+    require(type(service) is dict and not service.keys() - {"events", "period", "mode", "when", "can", "publish", "subscribe", "shortcuts"}
             and "extension/service.py" in files,
             "Supply extension/service.py and a service event list")
     events = service.get("events")
     records(events, len(EVENTS), NAME, "Declare service.events")
     require(events and set(events) <= set(EVENTS) and service.get("mode", "always") in ("always", "parked", "driving"), "Unknown event or mode")
     require("when" not in service or service["when"] in toggles, "The service switch must be a declared toggle")
+    if "shortcuts" in service or "shortcut" in events:
+      shortcuts = service.get("shortcuts")
+      require("shortcut" in events and service.get("mode") != "parked" and type(shortcuts) is dict and 1 <= len(shortcuts) <= 8,
+              "Declare 1 to 8 shortcuts and subscribe to shortcut in a driving or always service")
+      require(all(re.fullmatch(NAME, key) and isinstance(label, str) and label.isprintable() and
+                  label == label.strip() and 0 < len(label) <= 32 for key, label in shortcuts.items())
+              and len(set(shortcuts.values())) == len(shortcuts), "Use unique shortcut IDs and short labels")
+      needed.add("actions")
     filters = service.get("can", [])
     require(type(filters) is list and len(filters) <= 16 and bool(filters) == ("can" in events), "List the CAN bus and ID for each subscription")
     seen = set()
@@ -152,11 +192,19 @@ def validate(item, files):
   ids = set()
   for view in views:
     require(type(view) is dict and not view.keys() - {"id", "surface", "title", "text", "key", "chart", "action", "open", "when", "accent",
-                                                     "animation", "style", "position", "unit", "font", "image", "page"},
+                                                     "animation", "style", "position", "unit", "font", "image", "page", "shape", "size", "width", "height"},
             "Unsupported view field")
     require(re.fullmatch(NAME, view["id"]) and view["id"] not in ids and view["surface"] in SURFACES, "Invalid view ID or surface")
     ids.add(view["id"])
+    geometry = view.keys() & {"shape", "size", "width", "height"}
+    require(not geometry or view["surface"] == "road", "Only road cards have a size")
     if view["surface"] == "road":
+      shape = view.get("shape", "rect")
+      require(shape in ("round", "rect"), "Use round or rect for a road card")
+      limits = {"size": (24, 240)} if shape == "round" else {"width": (64, 476), "height": (24, 240)}
+      for field in geometry - {"shape"}:
+        require(field in limits and type(view[field]) is int and limits[field][0] <= view[field] <= limits[field][1],
+                "Use size for round cards (24–240), or width (64–476) and height (24–240) for rectangles")
       require(view.get("animation", "none") == "none", "Onroad cards must be static")
     require("when" not in view or view["when"] in toggles, "The view switch must be a declared toggle")
     require(re.fullmatch(r"#[a-fA-F0-9]{6}", view.get("accent", "#AB82FF")), "Use #RRGGBB for the accent")
@@ -191,10 +239,11 @@ def validate(item, files):
     for key, handler in bindings.items():
       paths = aliases.get(key, [])
       records(paths, 4, r"[^ ]{1,240}", "Invalid migration aliases")
+      require(key in BINDINGS or ":" in key, f"Unknown hook {key}. Check for a StarPilot update or ask the module author.")
       for path in [BINDINGS.get(key, key), *paths]:
         zerog_hooks.validate({"hooks": 2, "platforms": [], "dashcam": False, "firmware": {}, "targets": {path: handler}},
                              ["hooks.py"], item.get("settings", []))
-        if not path.startswith(("openpilot.starpilot.ui.", "openpilot.selfdrive.ui.", "openpilot.starpilot.system.starport.")):
+        if driving_binding(path):
           needed.add("driving")
   exports = ext.get("exports", [])
   records(exports, 32, KEY, "Invalid library exports")
@@ -252,7 +301,7 @@ def resolve(item, source):
       resolved[name] = value
       break
     else:
-      require(hooks.options(value).get("optional"), f"Missing required binding {key}")
+      require(hooks.options(value).get("optional"), f"Missing required binding {key}. Check for a StarPilot update or ask the module author.")
       skipped.append(key)
   if skipped:
     require(resolved or ext.get("workers") or ext.get("service") or ext.get("views"), "All bindings unavailable")
@@ -375,6 +424,12 @@ def libraries(base, item, items):
   return SimpleNamespace(**result)
 
 
+def road_card_id(item, view):
+  # Follow the card across package updates. Titles and manifests can change.
+  identity = json.dumps([item["source"], item["id"], view["id"]]).encode()
+  return "zerog_" + hashlib.sha256(identity).hexdigest()[:24]
+
+
 def register(base, state, hooks):
   import sys
   from openpilot.starpilot.software.zerog_hooks import options
@@ -398,6 +453,8 @@ def register(base, state, hooks):
       hooks.setdefault(module, []).append((name, base / location(manifest), None, opts, settings, item["id"] + " " + target))
     for view in spec(item).get("views", []):
       if enabled(view, settings):
+        if view["surface"] == "road":
+          view = dict(view, layoutId=road_card_id(item, view))
         views.append((manifest, view))
   if any(v["surface"] in ("home", "road") for _, v in views):
     from openpilot.starpilot.software.zerog_views import Renderer

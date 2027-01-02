@@ -299,3 +299,56 @@ def test_measured_rolling_turn_requires_matching_motion_and_a_stronger_live_path
         assert (result != request) == (reason == 'valid' and frame == 3)
       owner.sample(cs, valid=True, curvature=0.)
       assert owner.resume_curvature(cs, model, request, admitted=True) == request
+
+
+def test_rolling_entry_before_measured_steering_needs_live_matching_turn():
+  for direction in (-1, 1):
+    for loss in ('signal', 'authority', 'blind', 'stop', 'brake', 'override',
+                 'forecast', 'desire', 'path', 'opposite', 'lane', 'gap', 'coast', 'stale', 'halt'):
+      turn, cs, model = rolling_fixture(direction)
+      cs.vEgo = 1.7
+      cs.steeringPressed = cs.brakePressed = False
+      model.meta.desireState = [0., float(direction < 0), float(direction > 0), 0., 0., 0., 0., 0.]
+      model.frameAge = 0
+      model.velocity = SimpleNamespace(x=[4.] * 33)
+      model.position.x = [i / 4. for i in range(33)]
+      model.position.y = [direction * .04 * x * x for x in model.position.x]
+      model.action = SimpleNamespace(shouldStop=False)
+      request = .0005 * direction
+
+      def step(frame, failure='', turn=turn, cs=cs, model=model, request=request):
+        model.frameId = frame
+        assert not turn.sample(cs, valid=True)
+        ready = turn.permits(unlocked=turn.slow_turn, automatic=failure != 'authority',
+                             lateral_ready=not cs.steeringPressed, stopping=failure == 'stop',
+                             driver_braking=cs.brakePressed, blindspot=failure == 'blind')
+        return turn.resume_curvature(cs, model, request, admitted=ready)
+
+      for frame in (1, 1, 2, 2):
+        assert step(frame) == request
+      for frame in range(3, 30):
+        assert 0. < direction * (step(frame) - request) <= .006001
+      if loss == 'signal':
+        cs.leftBlinker = cs.rightBlinker = False
+      elif loss == 'brake':
+        cs.brakePressed = True
+      elif loss == 'override':
+        cs.steeringPressed = True
+      elif loss == 'forecast':
+        model.meta.desirePrediction = []
+      elif loss == 'desire':
+        model.meta.desireState = []
+      elif loss == 'path':
+        model.position.y[6] *= -1
+      elif loss == 'opposite':
+        assert turn.resume_curvature(cs, model, -.005 * direction, admitted=True) == -.005 * direction
+      elif loss == 'lane':
+        model.meta.laneChangeState = 1
+      elif loss == 'stale':
+        model.frameAge = 2
+      elif loss == 'halt':
+        model.velocity.x[10] = 0.
+      elif loss == 'coast':
+        cs.aEgo = 0.
+      assert step(32 if loss == 'gap' else 30, loss) == request
+      assert turn.resume_demand == 0.

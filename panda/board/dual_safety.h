@@ -34,4 +34,5 @@ typedef struct {
   bool (*matches)(bool, uint16_t, uint16_t, bool);
 } SafetyEngine;
 
+uint32_t microsecond_timer_get(void);
 extern const SafetyEngine dual_secondary;

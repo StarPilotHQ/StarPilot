@@ -62,13 +62,13 @@ static void vw_meb_aol_request(uint8_t mask) {
 
 static uint8_t vw_meb_aol_request_mask(void) {
   const bool expired = vw_meb_aol_requested &&
-    (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+    (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   uint8_t request = 0U;
-  if (!vw_meb_aol_enabled || relay_malfunction || safety_rx_checks_invalid || !heartbeat_engaged ||
+  if (!vw_meb_aol_enabled || safety.relay_malfunction || safety.safety_rx_checks_invalid || !safety.heartbeat_engaged ||
       !aol_rx_healthy() || !vw_meb_aol_current() || expired) {
     vw_meb_aol_clear();
   } else {
-    request = aol_host_axis_mask;
+    request = safety.aol_host_axis_mask;
   }
   return request;
 }
@@ -76,11 +76,11 @@ static uint8_t vw_meb_aol_request_mask(void) {
 static uint8_t vw_meb_aol_permission(void) {
   const uint8_t request = vw_meb_aol_request_mask();
   uint8_t permission = 0U;
-  if (acc_main_on && vw_meb_aol_gear_drive && vw_meb_aol_eps_ready && vw_meb_aol_token) {
+  if (safety.acc_main_on && vw_meb_aol_gear_drive && vw_meb_aol_eps_ready && vw_meb_aol_token) {
     permission = request & 1U;
   }
-  if (!volkswagen_meb_stock_acc && vw_meb_aol_long_armed && controls_allowed && acc_main_on &&
-      vw_meb_aol_gear_drive && !brake_pressed && !gas_pressed) {
+  if (!volkswagen_meb_stock_acc && vw_meb_aol_long_armed && safety.controls_allowed && safety.acc_main_on &&
+      vw_meb_aol_gear_drive && !safety.brake_pressed && !safety.gas_pressed) {
     permission |= request & 2U;
   }
   return permission;
@@ -128,7 +128,7 @@ static void vw_meb_aol_optional_rx(const CANPacket_t *msg) {
 
 static void vw_meb_aol_rx(const CANPacket_t *msg) {
   if (vw_meb_aol_enabled) {
-    if (brake_pressed || !vw_meb_aol_gear_drive) {
+    if (safety.brake_pressed || !vw_meb_aol_gear_drive) {
       vw_meb_aol_long_armed = false;
     }
     if (msg_matches(msg, MSG_QFK_01, 0U, 32U)) {
@@ -154,15 +154,15 @@ static void vw_meb_aol_rx(const CANPacket_t *msg) {
       vw_meb_aol_cruise_engaged = engaged;
       vw_meb_aol_seen |= 1U;
       vw_meb_aol_main_ts = microsecond_timer_get();
-      if (!heartbeat_engaged || !aol_rx_healthy() || !vw_meb_aol_current() || safety_rx_checks_invalid) {
+      if (!safety.heartbeat_engaged || !aol_rx_healthy() || !vw_meb_aol_current() || safety.safety_rx_checks_invalid) {
         vw_meb_aol_clear();
-      } else if (!acc_main_on) {
+      } else if (!safety.acc_main_on) {
         vw_meb_aol_initial_main = false;
         vw_meb_aol_clear();
         vw_meb_aol_main_neutral = status < 2U;
-      } else if (vw_meb_aol_gear_drive && vw_meb_aol_eps_ready && !brake_pressed &&
+      } else if (vw_meb_aol_gear_drive && vw_meb_aol_eps_ready && !safety.brake_pressed &&
                  (vw_meb_aol_initial_main || vw_meb_aol_main_neutral ||
-                  (volkswagen_meb_stock_acc && edge && controls_allowed))) {
+                  (volkswagen_meb_stock_acc && edge && safety.controls_allowed))) {
         vw_meb_aol_initial_main = false;
         vw_meb_aol_main_neutral = false;
         vw_meb_aol_token = true;
@@ -173,13 +173,13 @@ static void vw_meb_aol_rx(const CANPacket_t *msg) {
         vw_meb_aol_initial_main = false;
         vw_meb_aol_clear();
       } else if (!volkswagen_meb_stock_acc) {
-        const bool healthy = heartbeat_engaged && aol_rx_healthy() && vw_meb_aol_current() && !safety_rx_checks_invalid;
+        const bool healthy = safety.heartbeat_engaged && aol_rx_healthy() && vw_meb_aol_current() && !safety.safety_rx_checks_invalid;
         const uint8_t buttons = (GET_BIT(msg, 16U) ? 1U : 0U) | (GET_BIT(msg, 19U) ? 2U : 0U);
         if (!healthy) {
           vw_meb_aol_clear();
         } else if (buttons == 0U) {
-          if (((vw_meb_aol_buttons & 3U) != 0U) && controls_allowed && acc_main_on &&
-              vw_meb_aol_gear_drive && vw_meb_aol_eps_ready && !brake_pressed) {
+          if (((vw_meb_aol_buttons & 3U) != 0U) && safety.controls_allowed && safety.acc_main_on &&
+              vw_meb_aol_gear_drive && vw_meb_aol_eps_ready && !safety.brake_pressed) {
             vw_meb_aol_token = true;
             vw_meb_aol_long_armed = true;
           }

@@ -182,8 +182,13 @@ def check_revision(git, target, root=None):
   from openpilot.starpilot.galaxy import zerog_trust as trust
   from openpilot.starpilot.software import zerog_policy as policy
   conflicts = []
+  target_version = zerog_plan.framework_version(api)
   for item in enabled:
-    if api.get(item["kind"]) != item.get("api", 1):
+    if zerog_plan.needs_update(item, target_version):
+      reason, paths = f'This module needs ZeroG v{item["minZeroG"]} or later', []
+    elif item.get("minZeroG") == 18 and api.get("Level", 0) < 18:
+      reason, paths = "This module needs a newer ZeroG", []
+    elif api.get(item["kind"]) != item.get("api", 1):
       reason, paths = "This release doesn't support this module format", []
     elif zerog_plan.advanced(item) and api.get("Studio") != 1:
       reason, paths = "This module needs a newer ZeroG runtime", []
@@ -191,6 +196,10 @@ def check_revision(git, target, root=None):
       reason, paths = "This release cannot check package dependencies", []
     elif item.get("port", {}).get("extension") and api.get("Extensions") != 1:
       reason, paths = "This release does not support ZeroG extensions", []
+    elif zerog_plan.card_geometry(item) and api.get("RoadCardSize") != 1:
+      reason, paths = "This release does not support custom road card sizes", []
+    elif zerog_plan.shortcuts(item) and api.get("Shortcuts") != 1:
+      reason, paths = "This release cannot deliver ZeroG shortcuts", []
     elif zerog_plan.drive_events(item) and api.get("DriveEvents") != 1:
       reason, paths = "This release cannot deliver the module’s driving events", []
     elif zerog_plan.workers(item) and api.get("Workers") != 1:

@@ -271,7 +271,8 @@ class TestModelLeadTrajectory(unittest.TestCase):
     self.assertEqual(planner.excess_personality_boost, 0.)
 
   def test_actual_planner_scales_only_the_automatic_extra_acceleration(self):
-    for personality in ('standard', 'aggressive'):
+    reference = None
+    for personality in ('aggressive', 'standard', 'relaxed'):
       outputs = []
       for scale in (0., .5, 1., 2.):
         planner = self.planner()
@@ -289,6 +290,9 @@ class TestModelLeadTrajectory(unittest.TestCase):
         for _ in range(50):
           planner.update(sm, now_ns=NOW, experimental_speed_nudge=False)
         outputs.append(planner.output_a_target)
+      if reference is None:
+        reference = outputs
+      np.testing.assert_allclose(outputs, reference)
       self.assertAlmostEqual(outputs[0], .10)
       self.assertGreater(outputs[2], outputs[0])
       self.assertAlmostEqual(outputs[1], (outputs[0] + outputs[2]) / 2)

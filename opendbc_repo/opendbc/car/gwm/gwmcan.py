@@ -105,7 +105,8 @@ def create_longitudinal_command(packer: CANPacker, CAN: CanBus, longitudinal_sto
   return packer.make_can_msg("ACC_CMD", CAN.main, values)
 
 
-def create_buttons_command(packer: CANPacker, CAN: CanBus, counter: int, stock_msg, cancel_command=False, inhibit_enable=False):
+def create_buttons_command(packer: CANPacker, CAN: CanBus, counter: int, stock_msg, cancel_command=False, inhibit_enable=False,
+                           resume_command=False):
   values = {s: stock_msg[s] for s in [
     "STEERING_ANGLE",
     "STEERING_DIRECTION",
@@ -123,7 +124,7 @@ def create_buttons_command(packer: CANPacker, CAN: CanBus, counter: int, stock_m
       values[key] = 0
   values |= {
     "AP_CANCEL_COMMAND": cancel,
-    "AP_ENABLE_COMMAND": 0 if cancel or inhibit_enable else stock_msg["AP_ENABLE_COMMAND"],
+    "AP_ENABLE_COMMAND": 0 if cancel or inhibit_enable else (stock_msg["AP_ENABLE_COMMAND"] or resume_command),
     "COUNTER": counter,
   }
 

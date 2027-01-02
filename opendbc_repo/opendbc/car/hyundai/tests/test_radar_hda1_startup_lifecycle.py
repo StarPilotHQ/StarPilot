@@ -7,6 +7,7 @@ import threading
 import pytest
 
 from opendbc.can import CANPacker
+from opendbc.car.hyundai.values import CAR
 from opendbc.car import car_helpers, gen_empty_fingerprint, make_tester_present_msg, structs
 from opendbc.car.hyundai.ecu_startup import Outcome, stock_copy
 from opendbc.car.hyundai.interface import CarInterface
@@ -54,7 +55,7 @@ class Keeper:
     self.running = False
 
 
-def physical_frames(ci, tick):
+def physical_frames(ci, tick, *, parked=False):
   frames = []
   for parser in ci.can_parsers.values():
     packer = CANPacker(parser.dbc.name)
@@ -69,12 +70,12 @@ def physical_frames(ci, tick):
       if "COUNTER" in message.sigs:
         values["COUNTER"] = tick // period % (1 << message.sigs["COUNTER"].size)
       if name == ci.CS.gear_msg_canfd:
-        values["GEAR"] = next(code for code, label in ci.CS.shifter_values.items() if label == "D")
+        values["GEAR"] = next(code for code, label in ci.CS.shifter_values.items() if label == ("P" if parked else "D"))
       if name == "DOORS_SEATBELTS":
         values["DRIVER_SEATBELT"] = 1
       if name == "TCS":
         values.update(ACCEnable=0, ACC_REQ=0, DriverBraking=0)
-      if name == "WHEEL_SPEEDS":
+      if name == "WHEEL_SPEEDS" and not parked:
         values.update(dict.fromkeys(("WHL_SpdFLVal", "WHL_SpdFRVal", "WHL_SpdRLVal", "WHL_SpdRRVal"), 36))
       frames.append(packer.make_can_msg(name, parser.bus, values))
   return frames
@@ -107,7 +108,11 @@ def test_actual_card_diagnostic_prepare_stock_restore_and_controller_handoff(ide
     settings = {key: saved.get(key) for key in keys}
     fp = fingerprint(hybrid, alternate, gear)
     desired = CarInterface.get_params(identity, fp, [], True, False, False)
-    expected = CarInterface.get_params(identity, fp, [], mode == "sent", False, False)
+    deferred = identity == CAR.KIA_SORENTO_HEV_4TH_GEN and desired.flags == 0x6402
+    expected = CarInterface.get_params(identity, fp, [], deferred or mode == "sent", False, False)
+    if deferred and aol:
+      expected.safetyConfigs[0].safetyParam |= 0x800
+      expected.alternativeExperience = 32
     expected.carVin, expected.carFw, expected.fuzzyFingerprint = "0" * 17, [], False
     assert desired.openpilotLongitudinalControl
     native.set_alternative_experience(0)
@@ -116,7 +121,7 @@ def test_actual_card_diagnostic_prepare_stock_restore_and_controller_handoff(ide
     factory = CarInterface.startup_owner
 
     def send(frames):
-      assert saved.get("CarParams") is None and not saved.get_bool("ControlsReady")
+      assert (saved.get("CarParams") is not None) == deferred and not saved.get_bool("ControlsReady")
       assert native.get_current_safety_mode() == int(structs.CarParams.SafetyModel.elm327)
       for address, data, bus in frames:
         assert native.safety_tx_hook(libsafety_py.make_CANPacket(address, bus, data))
@@ -177,9 +182,40 @@ def test_actual_card_diagnostic_prepare_stock_restore_and_controller_handoff(ide
         patch("time.sleep", side_effect=sleep),
       ):
         card = card_module.Car()
+        if deferred:
+          owner = owners[0]
+          assert owner.outcome is Outcome.PENDING and not commands and owner.keeper is None
+          assert card.CP.to_dict() == expected.to_dict()
+          assert not owner.before_control(configured=True, sources_current=True, control_current=True)
+          for tick in range(1, 101):
+            now[0] += 10_000_000
+            state = card.CI.update([(now[0], physical_frames(card.CI, tick))])
+          inactive = messaging.new_message("carControl", valid=True, logMonoTime=now[0])
+          card.sm.update_msgs(now[0] / 1e9, [inactive.as_reader()])
+          card.controls_update(state, inactive.carControl.as_reader(), initialize_only=True)
+          assert not commands and not saved.get_bool("ControlsReady")
+          with pytest.raises(RuntimeError):
+            owner.commit_pending(card.CI, sources_current=False, control_current=True)
+          with pytest.raises(RuntimeError):
+            owner.commit_pending(card.CI, sources_current=True, control_current=False)
+          assert not commands
+          card.controls_update(state, inactive.carControl.as_reader())
+          if mode == "rejected":
+            assert owner.outcome is Outcome.STOCK_RESTART_PENDING and owner.restored
+            assert commands == [b"\x10\x03", b"\x28\x83\x01", b"\x10\x03", b"\x28\x00\x01", b"\x10\x01"]
+            assert owner.stock_monitor.CP.pcmCruise and not saved.get_bool("ControlsReady")
+            assert not owner.before_control(configured=True, sources_current=True, control_current=True)
+            assert not owner.stock_restart_ready([], now[0])
+            for tick in range(1, 51):
+              now[0] += 10_000_000
+              frames = physical_frames(owner.stock_monitor, tick, parked=True)
+              ready = owner.stock_restart_ready([(now[0], frames)], now[0])
+            assert ready and owner.stock_monitor.CS.out.canValid
+            assert not saved.get_bool("ControlsReady") and card.CP.openpilotLongitudinalControl
+            return
       owner = owners[0]
       assert owner.published and owner.ready and owner.prepared_for(card.CP)
-      assert {key: saved.get(key) for key in keys} == settings and not saved.get_bool("ControlsReady")
+      assert {key: saved.get(key) for key in keys} == settings and (deferred or not saved.get_bool("ControlsReady"))
       if mode == "rejected" and aol:
         expected.safetyConfigs[0].safetyParam |= 0x800
       assert card.CP.to_dict() == expected.to_dict()

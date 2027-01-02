@@ -789,6 +789,7 @@ tools = [
     { name = "matplotlib" },
 ]
 vendored = [
+    { name = "cython" },
     { name = "jetlink" },
     { name = "msgq-ipc", extra = ["build"] },
     { name = "nanobind" },
@@ -833,6 +834,7 @@ requires-dist = [
     { name = "jetlink", marker = "extra == 'vendored'", editable = "jetlink_repo" },
     { name = "matplotlib", marker = "extra == 'tools'" },
     { name = "msgq-ipc", extras = ["build"], marker = "extra == 'vendored'", virtual = "msgq_repo" },
+    { name = "cython", marker = "extra == 'vendored'" },
     { name = "nanobind", marker = "extra == 'vendored'", specifier = "==3.1.0" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "opendbc", marker = "extra == 'vendored'", editable = "opendbc_repo" },
@@ -1092,7 +1094,7 @@ source = { editable = "rednose_repo" }
 dependencies = [
     { name = "cffi" },
     { name = "comma-deps-eigen" },
-    { name = "cython" },
+    { name = "nanobind" },
     { name = "numpy" },
     { name = "scons" },
     { name = "setuptools" },
@@ -1103,7 +1105,7 @@ dependencies = [
 requires-dist = [
     { name = "cffi" },
     { name = "comma-deps-eigen" },
-    { name = "cython" },
+    { name = "nanobind", specifier = ">=2.0" },
     { name = "numpy" },
     { name = "ruff", marker = "extra == 'dev'" },
     { name = "scipy", marker = "extra == 'dev'" },

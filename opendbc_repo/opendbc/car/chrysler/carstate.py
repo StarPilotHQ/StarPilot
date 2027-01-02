@@ -1,11 +1,13 @@
 from opendbc.can import CANDefine, CANParser
-from opendbc.car import Bus, create_button_events, structs
+from opendbc.car import Bus, DT_CTRL, create_button_events, structs
 from opendbc.car.chrysler.aol_contract import qualified as aol_qualified
 from opendbc.car.chrysler.values import CUSW_CARS, DBC, STEER_THRESHOLD, RAM_CARS, ChryslerFlags
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.interfaces import CarStateBase
 
 ButtonType = structs.CarState.ButtonEvent.Type
+
+EPS_DROPOUT_TIME = 0.5  # s
 
 
 class CarState(CarStateBase):
@@ -17,6 +19,12 @@ class CarState(CarStateBase):
     self.auto_high_beam = 0
     self.button_counter = 0
     self.lkas_car_model = -1
+    self.button_checksum_fail_nanos = 0
+
+    self.lkas_control_bit = False  # last LKAS_COMMAND request, set by the controller
+    self.eps_was_active = False
+    self.eps_dropout_frames = 0
+    self.eps_dropout = False
 
     if CP.carFingerprint in RAM_CARS:
       self.shifter_values = can_define.dv["Transmission_Status"]["Gear_State"]
@@ -101,7 +109,7 @@ class CarState(CarStateBase):
       ret.steerFaultTemporary = cp.vl["EPS_3"]["DASM_FAULT"] == 1
     else:
       ret.steerFaultTemporary = cp.vl["EPS_2"]["LKAS_TEMPORARY_FAULT"] == 1
-      ret.steerFaultPermanent = cp.vl["EPS_2"]["LKAS_STATE"] == 4
+      ret.steerFaultPermanent = cp.vl["EPS_2"]["LKAS_STATE"] == 4 or self.update_eps_dropout(ret, cp.vl["EPS_2"]["LKAS_STATE"])
 
     # blindspot sensors
     if self.CP.flags & ChryslerFlags.HAS_BSM:
@@ -111,6 +119,7 @@ class CarState(CarStateBase):
     self.lkas_car_model = cp_cam.vl["DAS_6"]["CAR_MODEL"]
     buttons = cp.vl["CRUISE_BUTTONS"]
     self.button_counter = buttons["COUNTER"]
+    self.button_checksum_fail_nanos = cp.message_states[cp.dbc.name_to_msg["CRUISE_BUTTONS"].address].last_checksum_fail_nanos
     self.cruise_buttons = {
       "accel": bool(buttons["ACC_Accel"]),
       "decel": bool(buttons["ACC_Decel"]),
@@ -128,6 +137,23 @@ class CarState(CarStateBase):
     ret.buttonEvents = button_events
 
     return ret
+
+  def update_eps_dropout(self, ret, lkas_state):
+    # After some faults the EPS clears its fault bits but stays in state 0 and ignores
+    # LKAS_COMMAND until the car is restarted. Report that instead of appearing to steer.
+    if self.CP.flags & ChryslerFlags.STEERING_SPEED_BYPASS:
+      return False
+
+    if lkas_state == 8:  # LKAS ready. State 2 belongs to AutoPark.
+      self.eps_was_active = True
+      self.eps_dropout = False
+
+    rejected = (lkas_state == 0 and self.eps_was_active and self.lkas_control_bit and
+                not ret.steerFaultTemporary and ret.vEgo > self.CP.minSteerSpeed)
+    self.eps_dropout_frames = self.eps_dropout_frames + 1 if rejected else 0
+    if self.eps_dropout_frames * DT_CTRL >= EPS_DROPOUT_TIME:
+      self.eps_dropout = True
+    return self.eps_dropout
 
   def update_cusw(self, cp, cp_cam):
     ret = structs.CarState()

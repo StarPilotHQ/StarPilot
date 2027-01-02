@@ -24,9 +24,9 @@ static void nissan_aol_reset(void) {
 
 static uint8_t nissan_aol_request(void) {
   uint8_t request = 0U;
-  if (heartbeat_engaged && aol_rx_healthy() && !safety_rx_checks_invalid && !relay_malfunction &&
-      (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
-    request = aol_host_axis_mask;
+  if (safety.heartbeat_engaged && aol_rx_healthy() && !safety.safety_rx_checks_invalid && !safety.relay_malfunction &&
+      (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US)) {
+    request = safety.aol_host_axis_mask;
   }
   return request;
 }
@@ -42,7 +42,7 @@ static uint8_t nissan_aol_permission(void) {
   if (fresh && nissan_aol_main && nissan_aol_drive && nissan_aol_eps && !nissan_aol_stock_lkas) {
     permission = request & 1U;
     // This describes stock cruise eligibility, never adds Nissan longitudinal CAN messages.
-    if (controls_allowed && !brake_pressed && !gas_pressed) {
+    if (safety.controls_allowed && !safety.brake_pressed && !safety.gas_pressed) {
       permission |= request & 2U;
     }
   }

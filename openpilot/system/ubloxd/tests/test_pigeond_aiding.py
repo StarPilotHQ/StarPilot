@@ -87,6 +87,39 @@ def test_time_sent_once_when_clock_becomes_valid(env, monkeypatch):
   assert env.checks < 15, 'clock is checked about once a second, not every loop'
 
 
+@pytest.mark.parametrize('provider, status, direct', [('konik', 404, False), ('comma', 404, False), ('konik', 503, False), ('konik', 404, True)])
+def test_only_missing_konik_proxy_stops_retries(monkeypatch, provider, status, direct):
+  params = {'DongleId': 'test', 'AssistNowToken': 'test' if direct else None}
+  response = pigeond.requests.Response()
+  response.status_code = status
+  monkeypatch.setattr(pigeond, 'Params', lambda: params)
+  monkeypatch.setattr(pigeond, 'active_provider', lambda: SimpleNamespace(name=provider))
+  monkeypatch.setattr(pigeond, 'Api', lambda _: SimpleNamespace(get_token=lambda: 'test', get=lambda *a, **kw: response))
+  monkeypatch.setattr(pigeond.requests, 'get', lambda *a, **kw: response)
+  if provider == 'konik' and status == 404 and not direct:
+    assert pigeond.get_assistnow_messages() is None
+  else:
+    with pytest.raises(pigeond.requests.HTTPError):
+      pigeond.get_assistnow_messages()
+
+
+@pytest.mark.parametrize('continuation, fault', [(True, {}), (True, {0.3: b'\x00'}), (False, {0.2: bytes(4096)}), (False, {0.3: b'\x00'})])
+def test_full_read_splits_valid_ubx_packet(env, monkeypatch, continuation, fault):
+  published = []
+  publisher = SimpleNamespace(send=lambda name, msg: published.append(msg.ubloxRaw))
+  monkeypatch.setattr(pigeond.messaging, 'PubMaster', lambda _: publisher)
+  monkeypatch.setattr(pigeond.messaging, 'new_message', messaging.new_message, raising=False)
+  # NAV-PVT frames are 100 bytes. Byte 4096 is in the payload of frame 41.
+  stream = pigeond.add_ubx_checksum(b'\xb5\x62\x01\x07\x5c\x00' + bytes(92)) * 42
+  assert stream[4096] == 0
+  data = {0.1: stream[:4096]}
+  if continuation:
+    data[0.2] = stream[4096:]
+  pigeon = run(env, monkeypatch, 1, data | fault)
+  assert pigeon.aiding(POS_LLH) == (2 if fault else 1)
+  assert b''.join(published) == (stream if continuation else stream[:4096])
+
+
 def test_time_sent_at_init_is_not_repeated(env, monkeypatch):
   pigeon = run(env, monkeypatch, 20)
   assert pigeon.aiding(TIME_UTC) == 1

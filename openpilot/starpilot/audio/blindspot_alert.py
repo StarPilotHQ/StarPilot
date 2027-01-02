@@ -1,5 +1,9 @@
 """Optional blind-spot presentation; never changes lane-change or control authority."""
 
+import math
+
+MIN_ADVISORY_SPEED = 20 / 3.6
+
 KEYS = ("LoudBlindspotAlert", "LoudBlindspotAlertWhenDisengaged", "LoudBlindspotAlertMuteAtStandstill")
 ALERT_TYPE = "blindSpotAdvisory/warning"
 EVENT_TYPE = "blindSpotAdvisory"
@@ -24,11 +28,12 @@ def blindspot_alert(cs, sm, *, loud: bool, without_lateral: bool, lane_change_bl
     right_warning = cs.rightBlindspot or visual_warning[1]
     matching_signal = (bool(cs.leftBlinker) != bool(cs.rightBlinker) and
                        (cs.leftBlinker and left_warning or cs.rightBlinker and right_warning))
-    standstill = bool(getattr(cs, 'standstill', False) or float(getattr(cs, 'vEgo', 1.0)) < 0.5)
+    speed = float(cs.vEgo)
+    advisory_allowed = math.isfinite(speed) and speed >= MIN_ADVISORY_SPEED and not cs.standstill
     lateral_active = sm['carControl'].latActive
-    unmuted = not (mute_at_standstill and standstill)
-    signal_warning = (lane_change_blocked or unmuted) if side_detector_only else lateral_active
-    if not matching_signal or not (loud and signal_warning or without_lateral and not lateral_active and unmuted):
+    signal_warning = (lateral_active or side_detector_only) and (lane_change_blocked or advisory_allowed)
+    if not matching_signal or not (loud and signal_warning or
+                                   without_lateral and not lateral_active and advisory_allowed):
       return None
   except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
     return None

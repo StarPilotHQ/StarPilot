@@ -115,7 +115,7 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
       //bool brake_a = !((msg->data[5] >> 7) & 1U); // Raw bit, active low (DBC inverts it)
       bool brake_b = (msg->data[5] >> 6) & 1U; // Raw bit, active high
       //brake_pressed = brake_a || brake_b;
-      brake_pressed = brake_b;
+      safety.brake_pressed = brake_b;
     }
 
     // Vehicle speed from the main bus, matching carstate.py. The PT bus carries a
@@ -125,7 +125,7 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == VOLVO_SPEED) {
       uint16_t speed_raw = ((msg->data[0] & 0x7FU) << 8) | msg->data[1];
       float speed = (float)speed_raw * VOLVO_SPEED_TO_MS;
-      vehicle_moving = speed > 0.1;
+      safety.vehicle_moving = speed > 0.1;
       UPDATE_VEHICLE_SPEED(speed);
     }
   }
@@ -135,7 +135,7 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == VOLVO_SPA_ECM_1) {
       // SG_ ACCELERATOR_PEDAL_POS : 6|15@0+ (0.00390625,0) [0|32767] "%"
       uint16_t gas_raw = ((msg->data[0] & 0x7FU) << 8) | msg->data[1];
-      gas_pressed = (gas_raw * 0.00390625) > 1.0; // > 1%
+      safety.gas_pressed = (gas_raw * 0.00390625) > 1.0; // > 1%
     }
 
     if (msg->addr == VOLVO_SPA_BUS1_CRUISE_CONTROL) {
@@ -151,7 +151,7 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
     if (msg->addr == VOLVO_PSCM) {
       // PSCM_ANGLE_SENSOR is the measurement consumed by carstate.py. It uses
       // the same signed 0.05596 deg/count representation as LCA_5_STEER.
-      update_sample(&angle_meas, volvo_pscm_angle(msg));
+      update_sample(&safety.angle_meas, volvo_pscm_angle(msg));
     }
 
     // DRIVER_INPUT is the signal consumed by carstate.py for driver torque.
@@ -160,7 +160,7 @@ static void volvo_cma_rx_hook(const CANPacket_t *msg) {
       // STEERING_DRIVER_INPUT is a Motorola signal starting at bit 55. The
       // DBC also carries a +1 offset, so its raw byte is data[6].
       const int driver_input = to_signed(msg->data[6], 8) + 1;
-      update_sample(&torque_driver, driver_input);
+      update_sample(&safety.torque_driver, driver_input);
     }
 
   }
@@ -191,7 +191,7 @@ static bool volvo_cma_tx_hook(const CANPacket_t *msg) {
     // last command of the previous steering session. While the stock LCA_5 owns the rack, a
     // new session starts from the measured angle, as it would with controls not allowed.
     if (!volvo_replaced_active(volvo_replaced_msg_index(VOLVO_LCA_5))) {
-      desired_angle_last = SAFETY_CLAMP(angle_meas.values[0], -VOLVO_MAX_ANGLE_CAN, VOLVO_MAX_ANGLE_CAN);
+      safety.desired_angle_last = SAFETY_CLAMP(safety.angle_meas.values[0], -VOLVO_MAX_ANGLE_CAN, VOLVO_MAX_ANGLE_CAN);
     }
     const int desired_angle = volvo_lca_5_angle(msg);
     tx &= SAFETY_ABS(desired_angle) <= VOLVO_MAX_ANGLE_CAN;
@@ -213,9 +213,9 @@ static bool volvo_cma_tx_hook(const CANPacket_t *msg) {
   // path. Do not allow that relay to invent a steering-angle measurement.
   if (msg->addr == VOLVO_PSCM) {
     const int relayed_angle = volvo_pscm_angle(msg);
-    const int measured_max = SAFETY_CLAMP(angle_meas.max + VOLVO_RELAY_ANGLE_TOLERANCE,
+    const int measured_max = SAFETY_CLAMP(safety.angle_meas.max + VOLVO_RELAY_ANGLE_TOLERANCE,
                                           -VOLVO_MAX_ANGLE_CAN, VOLVO_MAX_ANGLE_CAN);
-    const int measured_min = SAFETY_CLAMP(angle_meas.min - VOLVO_RELAY_ANGLE_TOLERANCE,
+    const int measured_min = SAFETY_CLAMP(safety.angle_meas.min - VOLVO_RELAY_ANGLE_TOLERANCE,
                                           -VOLVO_MAX_ANGLE_CAN, VOLVO_MAX_ANGLE_CAN);
     tx &= !safety_max_limit_check(relayed_angle, measured_max, measured_min);
   }

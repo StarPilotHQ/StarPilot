@@ -47,7 +47,7 @@ from openpilot.starpilot.ui.pip_owner import FORMAT_PREFIX as PIP_FORMAT_PREFIX,
 from openpilot.starpilot.ui.pip_preferences import read_pip
 from openpilot.starpilot.ui.pip_render import PiPRenderer
 from openpilot.starpilot.ui.pip_sidecam import Signals, Rect
-from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, fit_road_snapshot, placement, widget_size
+from openpilot.starpilot.ui.onroad_customization import CAMERA_WIDGETS, fit_road_snapshot, placement, signal_prompt_placement, widget_size
 from openpilot.starpilot.ui.layout_preview_sidebar import SIDEBAR_WIDTH
 from openpilot.starpilot.ui.pip_warning import PiPWarningSource
 from openpilot.starpilot.spot_monitor.preferences import read_preferences as read_vasm_preferences
@@ -92,6 +92,7 @@ from openpilot.starpilot.favorites.actions import (BOOKMARK, CYCLE_PERSONALITY, 
                                                   FORCE_COAST, PULSE_GLIDE, DISENGAGE, TOGGLE_AOL, TRAFFIC, SWITCHBACK, SCREEN_OFF,
                                                   END_NAVIGATION, NAVIGATE_TO, end_navigation_action, mapped_actions, saved_navigation_actions)
 from openpilot.starpilot.favorites.state import FavoriteAction
+from openpilot.starpilot.favorites import zerog_shortcuts
 from openpilot.starpilot.ui.tesla_speed_actions import TeslaSpeedActions
 from openpilot.starpilot.favorites.layout_actions import layout_actions
 from openpilot.starpilot.saved_source import read_saved
@@ -425,19 +426,23 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     return self._resolve_favorite_actions(keys)
 
   def _resolve_favorite_actions(self, keys=None):
-    navigation = {}
+    def authorized():
+      return self._favorite_authority() and not getattr(ui_state, "projection_read_only", False)
+
+    dynamic = {}
     if keys is None or any(key.startswith(NAVIGATE_TO) for key in keys):
-      navigation = saved_navigation_actions(self._navigation_owner(),
-        lambda: self._favorite_authority() and not getattr(ui_state, "projection_read_only", False))
-      if keys is not None and all(key.startswith(NAVIGATE_TO) for key in keys):
-        return {key: action for key, action in navigation.items() if key in keys}
+      dynamic.update(saved_navigation_actions(self._navigation_owner(), authorized))
+    if os.environ.get("STARPILOT_ZEROG_SLOT") and (keys is None or any(key.startswith(zerog_shortcuts.PREFIX) for key in keys)):
+      dynamic.update(zerog_shortcuts.shortcuts(int(ui_state.sm["deviceState"].startedMonoTime), authorized))
+    if keys and all(key.startswith((NAVIGATE_TO, zerog_shortcuts.PREFIX)) for key in keys):
+      return {key: action for key, action in dynamic.items() if key in keys}
     actions = mapped_actions(lambda page: self.feature_snapshot(page, favorite=True), self.feature_request,
                              lambda: self.appearance_owner.snapshot(self.profile), self.appearance_owner.apply, requested_keys=keys)
     actions.update(layout_actions(ui_state.params, str(self.profile),
                                   lambda: self._settings_preference_authority() or self._favorite_authority(),
                                   lambda: self.adapter.invalidate_appearance(), requested_keys=keys))
     actions.update(self._native_favorite_actions())
-    actions.update(navigation)
+    actions.update(dynamic)
     return actions if keys is None else {key: action for key, action in actions.items() if key in keys}
 
   def native_favorite_actions(self, bookmark, personality):
@@ -1449,11 +1454,12 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
       if mode in (ShellMode.ONROAD, ShellMode.HOME):
         self._notification_toast(snapshot.onroad, rect, home=mode == ShellMode.HOME)
       self._pip_signals_cache = None
-      prompt = snapshot.onroad.signal_prompt if mode == ShellMode.ONROAD else None
+      prompt = snapshot.onroad.shown_signal_prompt(self.profile) if mode == ShellMode.ONROAD else None
       if getattr(ui_state, 'replay_clock', None) is None and ui_state.started:
-        self._signal_chime.update(prompt, snapshot.onroad.observed_ns)
+        chime = signal_prompt_placement(snapshot.onroad.customization, self.profile)["chime"]
+        self._signal_chime.update(prompt if chime else None, snapshot.onroad.observed_ns)
         self._prompt_log.update(prompt)
-      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and prompt is None:
+      if mode == ShellMode.ONROAD and self.profile == Profile.COMPACT and not (prompt and snapshot.onroad.signal_prompt_covers(self.profile)):
         self.favorites.render(time.monotonic())
     network = (mode == ShellMode.SETTINGS and self.profile == Profile.LARGE and snapshot.selected == Destination.NETWORK and
                snapshot.settings.destination(Destination.NETWORK).available and self.network_layer is not None)
@@ -1687,7 +1693,7 @@ class StarShellSession(TeslaSpeedActions, ModelSettingsRuntime):
     self._navigation_claimed = False
     self._onroad_claimed = False
     if mode == ShellMode.ONROAD:
-      if snapshot.onroad.signal_prompt is not None:
+      if snapshot.onroad.signal_prompt is not None and snapshot.onroad.signal_prompt_covers(self.profile):
         self.input.cancel()
         self._onroad_claimed = True
         return

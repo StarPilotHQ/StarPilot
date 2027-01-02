@@ -159,4 +159,14 @@ assert(SettingsPage.computed.controlTools.call({ controlCategory: { tools: ['/co
 const host = { state: {}, feed: { stop() {}, load() { assert.fail("Favorites is not a generic settings page") }, start() {} } }
 SettingsPage.methods.open.call(host, "favorites"); assert.equal(host.state.favoritesOpen, true)
 SettingsPage.methods.closeFavorites.call(host); assert.equal(host.state.section, "visual")
+host.feed.page = "wheel"
+host.feed.start = (page) => assert.equal(page, "wheel")
+SettingsPage.methods.open.call(host, "favorites")
+SettingsPage.methods.closeFavorites.call(host)
+assert.equal(host.state.favoritesOpen, false)
+const shortcuts = { ...snapshot(), options: Array.from({length: 48}, (_, i) => ({
+  key: "zerog:" + i, section: "ZeroG", label: "Command " + i, kind: "action"
+})) }
+assert(validFavorites(shortcuts))
+assert(FavoritesPage.computed.groups.call({ state: {data: shortcuts} }).includes("ZeroG"))
 console.log("Favorites: speed save/readback/validation, exact slot edits, legacy preservation, no activation, races/errors/timeouts/auth, modern switch and Visual navigation passed")

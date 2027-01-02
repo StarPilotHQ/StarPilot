@@ -3,6 +3,7 @@ import math
 from openpilot.cereal import log
 from openpilot.common.constants import CV
 from openpilot.common.realtime import DT_MDL
+from openpilot.starpilot.lateral.adjacent_lane_evidence import MIN_MARKING_PROB
 from openpilot.starpilot.lateral.lane_change_preferences import LaneChangePolicy, MINIMUM_SPEED_MPS
 
 LaneChangeState = log.LaneChangeState
@@ -40,6 +41,7 @@ class DesireHelper:
     self.evidence_gap = math.inf
     self.lane_change_peak = 0.0
     self.retried = False
+    self.uncrossed_frame = None
 
   @staticmethod
   def get_lane_change_direction(CS):
@@ -75,7 +77,7 @@ class DesireHelper:
       return not (cs.leftBlindspot or cs.rightBlinker) and (left or not confirmed)
     return not (cs.rightBlindspot or cs.leftBlinker) and (right or not confirmed)
 
-  def update(self, carstate, lateral_active, lane_change_prob, *, auto_evidence=False, engaged=False, navigation_turn=False,
+  def update(self, carstate, lateral_active, lane_change_prob, *, model=None, auto_evidence=False, engaged=False, navigation_turn=False,
              route_turn=False, nav_request=0, now_ns=0, turn_signal=False, width_dip=False, tracking_lane=False, marking_dip=False):
     v_ego = carstate.vEgo
     starting = self.lane_change_state == LaneChangeState.laneChangeStarting
@@ -158,15 +160,18 @@ class DesireHelper:
           self.pre_lane_change_timer = 0.0
         delay = max(1., self.policy.auto_delay_s) if nav else self.policy.auto_delay_s
         # Keep signal-only progress separate from navigation and the width-dip allowance.
-        # A weak marking can pause the timer, but launch still needs full evidence.
+        # Count elapsed time while the lane still meets the width requirement.
+        # A fading stripe cannot start a maneuver, even after the delay expires.
         if auto_allowed and one_blinker and not nav_request and (tracking_lane or auto_evidence):
           self.tracking_time += DT_MDL
           self.marking_gap = 0.
-        elif auto_allowed and marking_dip and self.marking_gap + DT_MDL <= MAX_MARKING_GAP:
+        elif (auto_allowed and one_blinker and not nav_request and marking_dip and
+              self.tracking_time > 0. and self.marking_gap + DT_MDL <= MAX_MARKING_GAP):
+          self.tracking_time += DT_MDL
           self.marking_gap += DT_MDL
         else:
           self.tracking_time = self.marking_gap = 0.
-        tracked = self.tracking_time >= max(delay, .5)
+        tracked = self.tracking_time >= delay and not nav_request
         auto_ready = auto_allowed and auto_evidence and (self.pre_lane_change_timer >= delay or tracked)
         self.auto_status = self.status(carstate, self.lane_change_direction, automatic, engaged, auto_evidence or pause_for_width)
 
@@ -180,6 +185,9 @@ class DesireHelper:
           self.lane_change_timer = 0.0
           self.pre_lane_change_timer = 0.0
           self.lane_change_peak = 0.0
+          self.uncrossed_frame = None
+          if auto_ready and not torque_applied and not nav and self.policy.one_per_signal and model is not None:
+            self.uncrossed_frame = model.frameId
           if self.policy.one_per_signal:
             self.lane_change_performed = True
 
@@ -187,10 +195,23 @@ class DesireHelper:
         self.lane_change_timer += DT_MDL
         self.lane_change_peak = max(self.lane_change_peak, lane_change_prob)
 
+        # A high desire peak only means the model tried. Require uninterrupted evidence
+        # that the divider stayed on the original side before offering a manual retry.
+        if self.uncrossed_frame is not None:
+          left = self.lane_change_direction == LaneChangeDirection.left
+          idx = 1 if left else 2
+          if (model is not None and model.frameId == self.uncrossed_frame + 1 and
+              signal_direction == self.lane_change_direction and not carstate.steeringPressed and
+              len(model.laneLineProbs) > idx and MIN_MARKING_PROB <= model.laneLineProbs[idx] <= 1. and
+              len(model.laneLines) > idx and len(model.laneLines[idx].y) and
+              .5 < model.laneLines[idx].y[0] * (-1 if left else 1) < 2.5):
+            self.uncrossed_frame = model.frameId
+          else:
+            self.uncrossed_frame = None
+
         if lane_change_prob < 0.02 and self.lane_change_timer >= LANE_CHANGE_START_TIME:
           self.lane_change_timer = 0.0
-          # A request the model never took is left to the driver's own steering, once more on this signal.
-          if self.lane_change_peak < LANE_CHANGE_TAKEN_PROB:
+          if self.lane_change_peak < LANE_CHANGE_TAKEN_PROB or self.uncrossed_frame is not None:
             self.auto_signal_blocked = True
             if not self.retried:
               self.retried = True

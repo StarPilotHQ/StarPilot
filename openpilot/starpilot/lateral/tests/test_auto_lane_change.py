@@ -244,6 +244,20 @@ class TestAutoLaneChange(unittest.TestCase):
         frame.roadEdges[edge].y[8] = direction * 3.
         self.assertFalse(adjacent_lane_available(frame, direction, minimum))
 
+  def test_brief_interior_stripe_dip_requires_an_established_countdown(self):
+    for direction, inner, outer, edge in ((-1, 1, 0, 0), (1, 2, 3, 1)):
+      frame = model()
+      frame.roadEdges[edge] = line(direction * 9.5)
+      frame.laneLineProbs[outer] = .65
+      self.assertEqual(adjacent_lane_evidence(frame, direction, 2.7432), LaneEvidence.UNAVAILABLE)
+      self.assertEqual(adjacent_lane_evidence(frame, direction, 2.7432, tracking=True), LaneEvidence.MARKING_DIP)
+      self.assertEqual(adjacent_lane_evidence(frame, direction, 3.9, tracking=True), LaneEvidence.UNAVAILABLE)
+      frame.laneLineProbs[inner] = .6
+      self.assertEqual(adjacent_lane_evidence(frame, direction, 2.7432, tracking=True), LaneEvidence.UNAVAILABLE)
+      frame.laneLineProbs[inner] = .95
+      frame.roadEdges[edge] = line(direction * 4.)
+      self.assertEqual(adjacent_lane_evidence(frame, direction, 2.7432, tracking=True), LaneEvidence.UNAVAILABLE)
+
   def test_curb_lane_countdown_requires_current_full_evidence(self):
     from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
     from openpilot.starpilot.lateral.tests.test_lane_change_floor import state
@@ -443,3 +457,22 @@ def replace_status_phase(status, phase):
 
 if __name__ == "__main__":
   unittest.main()
+
+
+def test_width_countdown_needs_a_fresh_marking_at_launch():
+  from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
+  from openpilot.starpilot.lateral.tests.test_lane_change_floor import state
+
+  for gap in (3, 4):
+    helper = DesireHelper(LaneChangePolicy(auto_lane_change=True, auto_delay_s=.5))
+    car = state(22.)
+    frame = model()
+    frame.roadEdges[0] = line(-9.5)
+    for prob in [.95] * 10 + [.28] * gap:
+      frame.laneLineProbs[0] = prob
+      evidence = adjacent_lane_evidence(frame, -1, 2.7432, tracking=helper.tracking_time > 0. and helper.marking_gap < .15)
+      helper.update(car, True, 0., engaged=True, auto_evidence=evidence == LaneEvidence.AVAILABLE,
+                    marking_dip=evidence == LaneEvidence.MARKING_DIP)
+      assert helper.lane_change_state == log.LaneChangeState.preLaneChange
+    helper.update(car, True, 0., engaged=True, auto_evidence=True)
+    assert helper.lane_change_state == (log.LaneChangeState.laneChangeStarting if gap == 3 else log.LaneChangeState.preLaneChange)

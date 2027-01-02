@@ -121,7 +121,8 @@ def validate_port(item):
   require(type(images) is dict and len(images) <= 6, "Invalid Panda targets")
   for profile, sha in images.items():
     require(valid_profile(profile) and type(sha) is str and re.fullmatch("[a-f0-9]{64}", sha), "Invalid Panda build receipt")
-  require(not item.get("deleted") and item.get("experimental") is True, "External ports require experimental source without deletions")
+  require(not item.get("deleted"), "External ports cannot delete files")
+  require(type(item.get("experimental")) is bool, "Experimental must be true or false")
   paths = [f["path"] for f in item["files"] if not f["path"].startswith("pictures/")]
   require(not any(policy.protected(path) for path in paths), policy.RESTRICTED)
   if "extension" in rule:
@@ -481,6 +482,16 @@ def merge_file(repo, work, name, base, current, incoming, conflict):
     raise ValueError(conflict) from None
 
 
+def runtime_path(package, rule, name):
+  if rule.get("extension") and name.startswith("extension/"):
+    return extensions.location(package["manifest"]) + "/" + name.removeprefix("extension/")
+  if rule.get("hooks"):
+    return zerog_hooks.location(package["manifest"])
+  if rule.get("radar"):
+    return zerog_radar.location(package["manifest"]) + "/" + name
+  return name
+
+
 class _Build:
   """Resolve all contributions against one release, then publish a single verified slot."""
 
@@ -537,13 +548,8 @@ class _Build:
       for entry in package["files"]:
         name = entry["path"]
         if not name.startswith("pictures/"):
-          if rule.get("extension") and name.startswith("extension/"):
-            name = extensions.location(package["manifest"]) + "/" + name.removeprefix("extension/")
-          elif rule.get("hooks"):
-            name = zerog_hooks.location(package["manifest"])
-          elif rule.get("radar"):
-            name = zerog_radar.location(package["manifest"]) + "/" + name
-          else:
+          name = runtime_path(package, rule, name)
+          if name == entry["path"]:
             require(accepts(name, bool(firmware)) and ("port" in package or name.startswith((DBC + "/car/", DBC + "/dbc/"))),
                     "Unsupported native file")
           self.files.setdefault(name, []).append((package, entry))
@@ -622,6 +628,9 @@ class _Build:
         with compat.checking(package, path=entry["path"] if name in self.diagnostics else name):
           validate_payload(name, data)
           policy.review(name, base, data)
+          if not policy.required(package) and policy.changes_limits(name, base, data):
+            package["outputLimits"] = True
+            require(provider_ready(package), PROVIDER_MESSAGE)
           if name == registry.SCHEMA:
             registry.number(package.get("port", {}).get("safetyMode"), base, data)
           if name == BOARD_MAIN and not package.get("port", {}).get("system"):
@@ -638,6 +647,10 @@ class _Build:
         if len(contributions) > 1:
           validate_payload(name, raw)
           policy.review(name, base, raw)
+          if policy.firmware_source(name) and not any(policy.required(i) for i in owners) and policy.changes_limits(name, base, raw):
+            for owner in owners:
+              owner["outputLimits"] = True
+            require(all(provider_ready(i) for i in owners), PROVIDER_MESSAGE)
         if name == registry.SCHEMA:
           model = registry.number(self.mode, base, raw)
         if self.system and name in (BOARD_MAIN, zerog_system.MANAGER):
@@ -805,6 +818,8 @@ def prepared_items(state, target):
   items = copy.deepcopy(members(current))
   for package in items:
     package.update(slot=prepared["slot"], tree=prepared["tree"])
+    if package["manifest"] in prepared.get("outputLimits", ()):
+      package["outputLimits"] = True
     if skipped := prepared.get("skippedHooks", {}).get(package["manifest"]):
       package["skippedHooks"] = skipped
     else:
@@ -868,6 +883,7 @@ def prepare_update(repo, target, parked, progress, *, root=ROOT):
     raise
   require(parked() and state == read_state(root), "ZeroG: Module settings or parked state changed. Retry the update.")
   meta["prepared"] = {"slot": items[0]["slot"], "previous": current["slot"], "tree": items[0]["tree"], "target": target}
+  meta["prepared"]["outputLimits"] = [i["manifest"] for i in items if i.get("outputLimits")]
   if skipped := {i["manifest"]: i["skippedHooks"] for i in items if i.get("skippedHooks")}:
     meta["prepared"]["skippedHooks"] = skipped
   require(prepared_items(state, target) == items, "ZeroG: Inconsistent module build. Update stopped.")
@@ -896,11 +912,39 @@ def restore_layers(state):
   state["active"] = resolve(state["installed"])
 
 
+def check_legacy_limits(item, slot):
+  # An older updater built this verified slot before controller edits were
+  # inspected individually. Check once on the handoff to the new release.
+  for package in members(item):
+    rule = package.get("port")
+    if not rule or policy.required(package):
+      continue
+    for entry in package["files"]:
+      name = runtime_path(package, rule, entry["path"])
+      if not (policy.firmware_source(name) or (name.endswith(".py") and name.startswith(policy.LIMIT_PATHS))):
+        continue
+      original = compat.REPO / name
+      staged = slot / name
+      if name == BOARD_MAIN and not staged.is_file():
+        # A non-system slot keeps only the board image. Verify its cached source.
+        proposed = source_bytes(slot.parent.parent, package, entry, None, lambda: True, None, installed=staged)
+      else:
+        proposed = staged.read_bytes()
+      if policy.changes_limits(name, original.read_bytes() if original.is_file() else None, proposed):
+        package["outputLimits"] = True
+        require(provider_ready(package), PROVIDER_MESSAGE)
+        break
+
+
 def activate(root):
   """Called by the trusted launcher before manager or any port imports."""
   if safe_mode(root):
     return None
   state = read_state(root)
+  if any(i.get("requiredProvider") and i.get("port") for i in state["installed"]):
+    from openpilot.starpilot.galaxy.zerog import refresh_installed_providers
+    if refresh_installed_providers(root, state):
+      write_state(root, state)
   # The launcher runs before manager applies any pending provider change.
   blocked = [i for i in state["installed"] if i["enabled"] and not i.get("slot") and not provider_ready(i)]
   if blocked:
@@ -919,6 +963,7 @@ def activate(root):
     return None
   try:
     require(not meta.get("trial"), "The previous start did not finish")
+    legacy_update = False
     if meta.get("prepared"):
       target = compat.local_reader(compat.REPO)("rev-parse", "HEAD").strip()
       if needs_update(state, target):
@@ -926,8 +971,10 @@ def activate(root):
         for old, new in zip(members(item), replacements, strict=True):
           state["installed"][state["installed"].index(old)] = new
         item = selected(state)
-        meta.pop("prepared")
+        legacy_update = "outputLimits" not in meta.pop("prepared")
     slot = check_slot(root, item)
+    if legacy_update:
+      check_legacy_limits(item, slot)
     if not good or item["slot"] != good["slot"]:
       meta.update(trial=item["slot"], message="Checking the new ZeroG build on this start.")
       write_state(root, state)

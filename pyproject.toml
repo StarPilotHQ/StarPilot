@@ -86,6 +86,7 @@ tools = [
 ]
 
 vendored = [
+  "cython",
   "nanobind==3.1.0",
   "jetlink",
   "msgq-ipc[build]",

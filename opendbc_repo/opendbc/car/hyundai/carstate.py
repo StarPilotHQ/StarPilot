@@ -1,5 +1,5 @@
 from opendbc.car.hyundai import escc
-from opendbc.car.hyundai.generic_hda2_startup import carnival_local_can, carnival_long, sorento_mes_long
+from opendbc.car.hyundai.generic_hda2_startup import carnival_local_can, carnival_long, carnival_replaces_adas, sorento_mes_long
 from opendbc.car.hyundai.discovery import kona_ev_non_scc_firmware
 from opendbc.car.hyundai.canfd_lfa_status import (CANFDClusterStatus, CANFDLfaStatus, CANFDLkasDamping,
                                                   preserves_stock_lfa, preserves_stock_lkas_damping, sportage_hybrid_handoff_profile)
@@ -103,7 +103,8 @@ class CarState(CarStateBase):
                          if long_buttons_qualified(CP) else None)
     self.pe_long = pe_long_qualified(CP)
     self.wind_long = wind_long(CP)
-    self.optional_rear_bsm = self.wind_long or (CP.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and carnival_long(CP))
+    self.optional_rear_bsm = (self.wind_long or (CP.carFingerprint == CAR.KIA_CARNIVAL_HEV_4TH_GEN and carnival_long(CP)) or
+                              carnival_replaces_adas(CP))
     self.pe_ready = PEReadySource() if self.pe_long or ev9_long_qualified(CP) else None
     self.ev9_long = ev9_long_qualified(CP) or self.pe_long
     self.ev9_camera_lead = (CANFDCameraLead(CP, CanBus(CP).ECAN) if self.pe_long else

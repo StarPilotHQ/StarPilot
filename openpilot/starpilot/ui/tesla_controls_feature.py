@@ -69,6 +69,8 @@ class TeslaControlsFeature:
       actions = saved_navigation_actions(owner, lambda: False)
     finally:
       owner.close()
+    from openpilot.starpilot.favorites.zerog_shortcuts import shortcuts
+    actions.update(shortcuts())
     counts = Counter(action.label for action in actions.values())
     return {(action.label if counts[action.label] == 1 else f"{action.label} [{key.removeprefix(NAVIGATE_TO)}]"): key
             for key, action in actions.items()}

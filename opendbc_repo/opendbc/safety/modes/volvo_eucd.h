@@ -75,7 +75,7 @@ static void volvo_eucd_rx_hook(const CANPacket_t *msg) {
     if (addr == VOLVO_EUCD_VehicleSpeed1) {
       // Signal: VehicleSpeed
       unsigned int speed_raw = ((unsigned int)msg->data[6] << 8) | (unsigned int)msg->data[7];
-      vehicle_moving = speed_raw > 36U;
+      safety.vehicle_moving = speed_raw > 36U;
       UPDATE_VEHICLE_SPEED(speed_raw * 0.01 / 3.6);
     }
 
@@ -83,7 +83,7 @@ static void volvo_eucd_rx_hook(const CANPacket_t *msg) {
       // Signal: AccPedal
       unsigned int gas_raw = (((unsigned int)msg->data[2] & 0x03U) << 8) | (unsigned int)msg->data[3];
       // 10% to press, under 9% to release, or a held foot flickers it (route 00000007, 273.7 s)
-      gas_pressed = gas_raw >= (gas_pressed ? VOLVO_EUCD_GAS_RELEASE : VOLVO_EUCD_GAS_PRESS);
+      safety.gas_pressed = gas_raw >= (safety.gas_pressed ? VOLVO_EUCD_GAS_RELEASE : VOLVO_EUCD_GAS_PRESS);
     }
 
     if (addr == VOLVO_EUCD_CCButtons) {
@@ -93,14 +93,14 @@ static void volvo_eucd_rx_hook(const CANPacket_t *msg) {
 
     if (addr == VOLVO_EUCD_Brake_Info) {
       // Signal: BrakePedal
-      brake_pressed = (((unsigned int)msg->data[2] & 0x0CU) >> 2U) == 2U;
+      safety.brake_pressed = (((unsigned int)msg->data[2] & 0x0CU) >> 2U) == 2U;
     }
 
     if (addr == VOLVO_EUCD_PSCM1) {
       // Signal: SteeringAngleServo (factor 0.0447, offset -1465 deg), stored as angle_deg * 100
       unsigned int angle_raw = ((unsigned int)msg->data[2] << 8) | (unsigned int)msg->data[3];
       int angle_meas_new = ROUND(((angle_raw * 0.0447f) - 1465.0f) * 100.0f);
-      update_sample(&angle_meas, angle_meas_new);
+      update_sample(&safety.angle_meas, angle_meas_new);
     }
 
     if (addr == VOLVO_EUCD_EngineData) {
@@ -114,7 +114,7 @@ static void volvo_eucd_rx_hook(const CANPacket_t *msg) {
   } else if (msg->bus == VOLVO_EUCD_PARTY_BUS) {
     if (msg->addr == VOLVO_EUCD_FSM0) {
       // Signal: ACC_Available, the camera's ACC main on (always on lateral)
-      acc_main_on = GET_BIT(msg, 17U);
+      safety.acc_main_on = GET_BIT(msg, 17U);
     }
   } else {
     // no other bus is monitored
@@ -145,17 +145,17 @@ static bool volvo_eucd_angle_cmd_checks(int desired_angle, const AngleSteeringLi
     int delta_angle_up = (safety_interpolate(limits.angle_rate_up_lookup, fudged_speed) * limits.angle_deg_to_can) + 1.;
     int delta_angle_down = (safety_interpolate(limits.angle_rate_down_lookup, fudged_speed) * limits.angle_deg_to_can) + 1.;
 
-    int highest_desired_angle = desired_angle_last + ((desired_angle_last > 0) ? delta_angle_up : delta_angle_down);
-    int lowest_desired_angle = desired_angle_last - ((desired_angle_last >= 0) ? delta_angle_down : delta_angle_up);
+    int highest_desired_angle = safety.desired_angle_last + ((safety.desired_angle_last > 0) ? delta_angle_up : delta_angle_down);
+    int lowest_desired_angle = safety.desired_angle_last - ((safety.desired_angle_last >= 0) ? delta_angle_down : delta_angle_up);
 
     violation |= safety_max_limit_check(desired_angle, highest_desired_angle, lowest_desired_angle);
-    desired_angle_last = desired_angle;
+    safety.desired_angle_last = desired_angle;
   } else {
     violation |= desired_angle != 0;
   }
 
   if (violation || !allowed) {
-    desired_angle_last = 0;
+    safety.desired_angle_last = 0;
   }
 
   return violation;
@@ -187,19 +187,19 @@ static bool volvo_eucd_tx_hook(const CANPacket_t *msg) {
   const unsigned int addr = msg->addr;
 
   // Only ACC engaged, the same condition the fwd hook blocks the camera's frames on
-  const bool long_allowed = controls_allowed && !gas_pressed_prev;
+  const bool long_allowed = safety.controls_allowed && !safety.gas_pressed_prev;
 
   // CC buttons to the car; the camera bus gets every CEM frame relayed, which cannot engage the ECM
   if ((addr == VOLVO_EUCD_CCButtons) && (msg->bus == VOLVO_EUCD_MAIN_BUS)) {
     // No resume without controls allowed, no cancel without cruise engaged
-    violation |= !cruise_engaged_prev && (GET_BIT(msg, 59U) || !(GET_BIT(msg, 43U)));  // Signals: ACCOnOffBtn, ACCOnOffBtnInv (cancel)
-    violation |= !controls_allowed && (GET_BIT(msg, 61U) || !(GET_BIT(msg, 45U)));  // Signals: ACCResumeBtn, ACCResumeBtnInv (resume)
+    violation |= !safety.cruise_engaged_prev && (GET_BIT(msg, 59U) || !(GET_BIT(msg, 43U)));  // Signals: ACCOnOffBtn, ACCOnOffBtnInv (cancel)
+    violation |= !safety.controls_allowed && (GET_BIT(msg, 61U) || !(GET_BIT(msg, 45U)));  // Signals: ACCResumeBtn, ACCResumeBtnInv (resume)
   }
 
   // FSM0 from OP may report ACC enabled only while the ECM is engaged, so OP can never engage ACC by itself.
   if (addr == VOLVO_EUCD_FSM0) {
     bool acc_enabled = (msg->data[2] & 0x04U) != 0U;
-    violation |= acc_enabled && !cruise_engaged_prev;
+    violation |= acc_enabled && !safety.cruise_engaged_prev;
   }
 
   // Safety check for Lane Keep Assist action.
@@ -217,7 +217,7 @@ static bool volvo_eucd_tx_hook(const CANPacket_t *msg) {
   // EngineData to the camera showing ACC standby with the ECM engaged: OP's stop, it sends the ECM's FSM1/FSM3
   if ((addr == VOLVO_EUCD_EngineData) && (msg->bus == VOLVO_EUCD_PARTY_BUS)) {
     const bool shows_standby = (((unsigned int)msg->data[4] >> 4) & 0x3U) == 0x2U;
-    if (shows_standby && cruise_engaged_prev && controls_allowed) {
+    if (shows_standby && safety.cruise_engaged_prev && safety.controls_allowed) {
       volvo_eucd_op_owns_ecm_fresh = VOLVO_EUCD_OP_OWNS_ECM_FRAMES;
     }
   }
@@ -228,7 +228,7 @@ static bool volvo_eucd_tx_hook(const CANPacket_t *msg) {
     // Neutral accel only without controls; with them the accel range, or the camera's own frame while it drives
     const bool cam_frame = long_allowed && volvo_eucd_cam_frames_match(&volvo_eucd_cam_fsm3, msg);
     bool accel_violation;
-    if (controls_allowed) {
+    if (safety.controls_allowed) {
       const bool accel_valid = long_allowed && !safety_max_limit_check(raw_accel, VOLVO_EUCD_LONG_LIMITS.max_accel, VOLVO_EUCD_LONG_LIMITS.min_accel);
       accel_violation = !accel_valid && (raw_accel != VOLVO_EUCD_LONG_LIMITS.inactive_accel) && !cam_frame;
     } else {
@@ -256,7 +256,7 @@ static bool volvo_eucd_fwd_hook(int bus_num, int addr) {
   bool block_msg = false;
   // Camera FSM1/FSM3 blocked while OP controls; on the gas they go to the ECM, except in OP's stop (OP sends no accel)
   const bool op_owns_ecm = volvo_eucd_op_owns_ecm_fresh > 0;
-  if (((unsigned int)bus_num == VOLVO_EUCD_PARTY_BUS) && controls_allowed && (!gas_pressed || op_owns_ecm)) {
+  if (((unsigned int)bus_num == VOLVO_EUCD_PARTY_BUS) && safety.controls_allowed && (!safety.gas_pressed || op_owns_ecm)) {
     if (((unsigned int)addr == VOLVO_EUCD_FSM1) || ((unsigned int)addr == VOLVO_EUCD_FSM3)) {
       block_msg = true;
     }
@@ -274,7 +274,7 @@ static safety_config volvo_eucd_init(uint16_t param) {
   volvo_eucd_cam_frames_clear(&volvo_eucd_cam_fsm4);
   volvo_eucd_op_owns_ecm_fresh = 0;
   volvo_eucd_aol_reset();
-  volvo_eucd_aol_enabled = (unsigned int)alternative_experience == 32U;
+  volvo_eucd_aol_enabled = (unsigned int)safety.alternative_experience == 32U;
   if (volvo_eucd_aol_enabled) {
     static const AolSafetyPolicy policy = {
       .reset = volvo_eucd_aol_reset,

@@ -230,6 +230,11 @@ static void can_rx(uint8_t can_number) {
     const int bus_fwd_num = safety_fwd_packet_hook(&to_push);
     #endif
 #endif
+#ifdef PAIRED_SAFETY
+    safety_rx_invalid += paired_rx(&to_push) ? 0U : 1U;
+#else
+    safety_rx_invalid += safety_rx_hook(&to_push) ? 0U : 1U;
+#endif
     #ifdef STM32H7
     mpu_safety_close();
     #endif
@@ -257,19 +262,6 @@ static void can_rx(uint8_t can_number) {
     body_can_rx(&to_push);
     #endif
 
-    #ifdef STM32H7
-
-    mpu_safety_open();
-
-    #endif
-#ifdef PAIRED_SAFETY
-    safety_rx_invalid += paired_rx(&to_push) ? 0U : 1U;
-#else
-    safety_rx_invalid += safety_rx_hook(&to_push) ? 0U : 1U;
-#endif
-    #ifdef STM32H7
-    mpu_safety_close();
-    #endif
     ignition_can_hook(&to_push);
 
     led_set(LED_BLUE, true);

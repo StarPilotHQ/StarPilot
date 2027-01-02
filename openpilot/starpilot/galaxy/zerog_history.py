@@ -66,7 +66,7 @@ def summaries(root):
 
 
 def restore(root, key, sources, vehicle):
-  from openpilot.starpilot.galaxy.zerog import Invalid, require, native, check_inputs, check_packages
+  from openpilot.starpilot.galaxy.zerog import Invalid, require, native, check_inputs, check_packages, clear_inferred_provider
   for path, packages in entries(root):
     if key != path.stem:
       continue
@@ -75,6 +75,8 @@ def restore(root, key, sources, vehicle):
       require(item["source"] in sources, "Add the original source again before restoring its modules.")
       if item.get("slot"):
         native.approval(item)
+        if isinstance(sources, dict):
+          clear_inferred_provider(item, sources[item["source"]])
       for value in item["assets"].values():
         if isinstance(value, str):
           require(re.fullmatch("[0-9a-f]{64}", value) and any(

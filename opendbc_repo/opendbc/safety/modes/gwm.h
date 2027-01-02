@@ -30,7 +30,6 @@
 // ACC.COUNTER2 - all roll 14 -> 0.
 #define GWM_MAX_COUNTER 14U
 
-static bool gwm_longitudinal = false;
 static bool gwm_wait_for_driver = false;
 static bool gwm_stopped = false;
 static uint32_t gwm_stalk_ts = 0U;
@@ -38,24 +37,15 @@ static uint8_t gwm_buttons = 0U;
 static uint8_t gwm_speed_buttons = 0U;
 static bool gwm_eps_fault = false;
 
-static const TorqueSteeringLimits GWM_STEERING_LIMITS = {
-  // 253: validated over the original 700 km trip. Higher caps drove the EPS
-  // into its own EPS_FAULT_PERMANENT latch mid-curve (see values.py). Must
-  // match CarControllerParams.STEER_MAX.
-  .max_torque = 253,
-  .max_rate_up = 4,
-  .max_rate_down = 6,
-  .max_rt_delta = 100,
-  .max_torque_error = 80,
-  .type = TorqueMotorLimited,
-};
+// Stop & Go: a stop made with ACC engaged may restart without the driver, unless
+// the brake, a cancel, an EPS fault or the time limit ends the window first.
+#define GWM_AUTO_RESUME_TIMEOUT_US 125000000U
+#define GWM_RESUME_PULL_GRACE_US      100000U
+static bool gwm_resume_enabled = false;
+static bool gwm_auto_resume = false;
+static uint32_t gwm_stop_ts = 0U;
+static uint32_t gwm_move_ts = 0U;
 
-static const LongitudinalLimits GWM_LONG_LIMITS = {
-  .max_gas = 4577,
-  .min_gas = -10,
-  .inactive_gas = 0,
-  .max_brake = 107,
-};
 
 static uint8_t gwm_get_counter(const CANPacket_t *msg) {
   uint8_t cnt = 0;
@@ -109,7 +99,7 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
   if (msg->bus == GWM_MAIN_BUS) {
     // GAS_POSITION
     if (msg->addr == GWM_GAS) {
-      gas_pressed = msg->data[9] > 0U;
+      safety.gas_pressed = msg->data[9] > 0U;
     }
 
     if (msg->addr == GWM_SPEED) {
@@ -118,31 +108,48 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       uint32_t rl = ((msg->data[41] << 8) | msg->data[42]) & 0x1FFFU;
       uint32_t rr = ((msg->data[43] << 8) | msg->data[44]) & 0x1FFFU;
       float speed = (float)((fr + rr + rl + fl) / 4.0f * 0.05924739f * GWM_KPH_TO_MS);
-      vehicle_moving = speed > 0.0f;
-      if (!vehicle_moving && !gwm_stopped) {
+      const bool was_moving = safety.vehicle_moving;
+      safety.vehicle_moving = speed > 0.0f;
+      if (!safety.vehicle_moving && !gwm_stopped) {
+        gwm_auto_resume = gwm_resume_enabled && was_moving && safety.controls_allowed && !safety.brake_pressed && !gwm_eps_fault && !gwm_wait_for_driver;
+        gwm_stop_ts = microsecond_timer_get();
         gwm_wait_for_driver = true;
       }
-      gwm_stopped = !vehicle_moving;
+      if (!safety.controls_allowed ||
+          (!safety.vehicle_moving && (safety_get_ts_elapsed(microsecond_timer_get(), gwm_stop_ts) > GWM_AUTO_RESUME_TIMEOUT_US))) {
+        gwm_auto_resume = false;
+      }
+      if (safety.vehicle_moving && gwm_stopped) {
+        gwm_move_ts = microsecond_timer_get();
+        if (gwm_auto_resume) {
+          gwm_wait_for_driver = false;
+        }
+      }
+      gwm_stopped = !safety.vehicle_moving;
       UPDATE_VEHICLE_SPEED(speed);
     }
 
     if (msg->addr == GWM_BRAKE) {
-      brake_pressed = GET_BIT(msg, 11U);
+      safety.brake_pressed = GET_BIT(msg, 11U);
+      if (safety.brake_pressed) {
+        gwm_auto_resume = false;
+      }
     }
 
     if (msg->addr == GWM_RX_STEER_RELATED) {
       gwm_eps_fault = GET_BIT(msg, 125U);
       if (gwm_eps_fault) {
-        controls_allowed = false;
-        acc_main_on = false;
+        gwm_auto_resume = false;
+        safety.controls_allowed = false;
+        safety.acc_main_on = false;
       }
       int torque_meas_new = ((msg->data[13] & 0x7U) << 8) | (msg->data[14]);
       torque_meas_new = to_signed(torque_meas_new, 11) + 548;
-      update_sample(&torque_meas, torque_meas_new);
+      update_sample(&safety.torque_meas, torque_meas_new);
 
       // increase torque_meas by 1 to be conservative on rounding
-      torque_meas.min--;
-      torque_meas.max++;
+      safety.torque_meas.min--;
+      safety.torque_meas.max++;
     }
 
     // state machine to enter and exit controls for button enabling
@@ -158,40 +165,64 @@ static void gwm_rx_hook(const CANPacket_t *msg) {
       // disengage produced no rising edge on acc_main_on and controls_allowed
       // stayed latched false while openpilot re-engaged -> permanent
       // "Controls Mismatch" (confirmed in route 0000005b--75dacbd411).
-      if (cruise_button && !cruise_button_prev && !brake_pressed && !gwm_eps_fault && !GET_BIT(msg, 46U)) {
+      if (cruise_button && !safety.cruise_button_prev && !safety.brake_pressed && !gwm_eps_fault && !GET_BIT(msg, 46U)) {
         gwm_wait_for_driver = false;
-        acc_main_on = true;
-        controls_allowed = true;
+        safety.acc_main_on = true;
+        safety.controls_allowed = true;
       }
       // exit controls once cancel is pressed (stalk down). The brake is
       // intentionally NOT included here: it must not drop acc_main_on, so
       // Always On Lateral keeps steering with a foot on the brake.
       bool cancel_button = GET_BIT(msg, 46U);
       if (cancel_button) {
+        gwm_auto_resume = false;
         gwm_wait_for_driver = true;
-        acc_main_on = false;
-        controls_allowed = false;
+        safety.acc_main_on = false;
+        safety.controls_allowed = false;
       }
-      cruise_button_prev = cruise_button ? 1 : 0;
+      safety.cruise_button_prev = cruise_button ? 1 : 0;
     }
   }
 }
 
 static bool gwm_tx_hook(const CANPacket_t *msg) {
+  static const TorqueSteeringLimits GWM_STEERING_LIMITS = {
+    // 253: validated over the original 700 km trip. Higher caps drove the EPS
+    // into its own EPS_FAULT_PERMANENT latch mid-curve (see values.py). Must
+    // match CarControllerParams.STEER_MAX.
+    .max_torque = 253,
+    .max_rate_up = 4,
+    .max_rate_down = 6,
+    .max_rt_delta = 100,
+    .max_torque_error = 80,
+    .type = TorqueMotorLimited,
+  };
+  static const LongitudinalLimits GWM_LONG_LIMITS = {
+    .max_gas = 4577,
+    .min_gas = -10,
+    .inactive_gas = 0,
+    .max_brake = 107,
+  };
   bool tx = true;
   bool violation = false;
 
-  // The host may add Cancel, never a stalk pull or a speed/gap button.
+  // The host may add Cancel, and a stalk pull only to restart from an ACC stop.
+  // Never a speed/gap button.
+  const bool auto_resume = gwm_auto_resume && safety.controls_allowed && !safety.brake_pressed && !gwm_eps_fault &&
+                           (!gwm_stopped || (safety_get_ts_elapsed(microsecond_timer_get(), gwm_stop_ts) <= GWM_AUTO_RESUME_TIMEOUT_US));
   if (msg_matches(msg, GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8U)) {
     const bool cancel = GET_BIT(msg, 46U);
     const uint8_t buttons = msg->data[5] & 0xB0U;
     const uint8_t speed_buttons = msg->data[6] & 0xCU;
     const bool stale = safety_get_ts_elapsed(microsecond_timer_get(), gwm_stalk_ts) > 50000U;
-    violation |= (buttons & (uint8_t)~gwm_buttons) != 0U;
+    const bool resume_pull = auto_resume &&
+      (gwm_stopped || (safety_get_ts_elapsed(microsecond_timer_get(), gwm_move_ts) <= GWM_RESUME_PULL_GRACE_US));
+    const uint8_t allowed_buttons = gwm_buttons | (resume_pull ? 0x80U : 0U);
+    violation |= (buttons & (uint8_t)~allowed_buttons) != 0U;
     violation |= (speed_buttons & (uint8_t)~gwm_speed_buttons) != 0U;
     violation |= (stale || cancel || ((gwm_buttons & 0x40U) != 0U)) && ((buttons != 0U) || (speed_buttons != 0U));
     violation |= ((gwm_buttons & 0x40U) != 0U) && !cancel;
-    violation |= GET_BIT(msg, 47U) && (brake_pressed || gwm_eps_fault);
+    violation |= GET_BIT(msg, 47U) && (safety.brake_pressed || gwm_eps_fault);
     violation |= gwm_get_checksum(msg) != gwm_compute_checksum(msg);
   }
 
@@ -211,7 +242,7 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 
       int gas_raw = ((msg->data[27] & 0x1FU) << 8) | (msg->data[28]);
       gas_raw = gas_raw - 192;
-      violation |= (gas_raw > 0) && (gwm_wait_for_driver || (brake_raw != 0));
+      violation |= (gas_raw > 0) && ((gwm_wait_for_driver && !auto_resume) || (brake_raw != 0));
       violation |= longitudinal_gas_checks(gas_raw, GWM_LONG_LIMITS);
     }
   }
@@ -231,7 +262,7 @@ static bool gwm_tx_hook(const CANPacket_t *msg) {
 // road - and GWM_LONG_CONTROL is still only blocked when openpilot owns
 // longitudinal, because it only appears in the long TX list.
 
-static safety_config gwm_init(uint16_t param) {
+static safety_config gwm_config(bool gwm_longitudinal) {
   static const CanMsg GWM_TX_MSGS[] = {
     {GWM_ADAS_ACTIVATION, GWM_CAMERA_BUS, 8, .check_relay = true},   // Stalk stream (physical buttons / cancel)
     {GWM_STEER_CMD, GWM_MAIN_BUS, 64, .check_relay = true},          // Steering command
@@ -270,17 +301,13 @@ static safety_config gwm_init(uint16_t param) {
   gwm_eps_fault = false;
   gwm_stopped = false;
   gwm_wait_for_driver = false;
-  gwm_longitudinal = false;
-  #ifdef ALLOW_DEBUG
-    const uint16_t FLAG_GWM_LONG_CONTROL = 1U;
-    gwm_longitudinal = param == FLAG_GWM_LONG_CONTROL;
-  #else
-    SAFETY_UNUSED(param);
-  #endif
-
+  gwm_auto_resume = false;
+  gwm_resume_enabled = gwm_longitudinal;
+  gwm_stop_ts = 0U;
+  gwm_move_ts = 0U;
   // Never advertise a longitudinal axis without the matching TX profile.
   gwm_aol_reset();
-  gwm_aol_enabled = ((unsigned int)alternative_experience == 32U) && gwm_longitudinal;
+  gwm_aol_enabled = ((unsigned int)safety.alternative_experience == 32U) && gwm_longitudinal;
   if (gwm_aol_enabled) {
     static const AolSafetyPolicy policy = {
       .reset = gwm_aol_reset,
@@ -293,6 +320,16 @@ static safety_config gwm_init(uint16_t param) {
 
   return gwm_longitudinal ? BUILD_SAFETY_CFG(gwm_rx_checks, GWM_LONG_TX_MSGS) : \
                             BUILD_SAFETY_CFG(gwm_rx_checks, GWM_TX_MSGS);
+}
+
+static safety_config gwm_init(uint16_t param) {
+#ifdef ALLOW_DEBUG
+  const uint16_t FLAG_GWM_LONG_CONTROL = 1U;
+  return gwm_config(param == FLAG_GWM_LONG_CONTROL);
+#else
+  SAFETY_UNUSED(param);
+  return gwm_config(false);
+#endif
 }
 
 const safety_hooks gwm_hooks = {

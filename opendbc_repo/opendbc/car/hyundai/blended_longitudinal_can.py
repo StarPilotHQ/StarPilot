@@ -78,7 +78,6 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
     accel_value = max(accel_last - jerk / 50.0, min(accel, accel_last + jerk / 50.0))
 
   # Stock mixed HDA II uses inverted validity and raw 2046/510 for no target.
-  # ACC_ObjDist_Ref is the reference gap, distinct from measured range.
   visible = lead is not None
   message_values = [
     ("SCC11", {
@@ -101,7 +100,8 @@ def create_acc_commands_can_canfd_blended_hda2(packer, enabled, accel, accel_las
       # Quantize before the DBC offset so half steps round exactly as in 0x51.
       "ACC_ObjRelSpd": math.floor(lead.relative_speed * 10 + .5) / 10 if visible else 34.6,
       "ObjValid": int(not visible),
-      "ObjStatus": (2 if enabled else 1) if visible else 0,
+      # The planner drives the cluster icon independently of optional range data.
+      "ObjStatus": (2 if enabled else 1) if hud_control.leadVisible else 0,
     }),
   ]
 
@@ -235,12 +235,12 @@ def create_radar_aux_messages(packer, CAN, frame, hda2=False, *, bars=0, sides=N
     if frame % freq != 0:
       continue
 
-    counter = frame % (0xF if hda2 else 0x10)
+    # Mixed HDA II counters advance per transmission, independently of the 100 Hz loop.
+    counter = frame // freq % 15 if hda2 else frame % 16
     if hda2 and addr == "RADAR_0x398" and bars in (1, 2, 3, 4):
       values = values | {"BYTE5": RADAR_0x398_GAP_BASE | (bars << 3)}
     if hda2 and sides is not None and addr in ("RADAR_0x399", "RADAR_0x39a"):
       values = side_car_frame_values(*sides, False)[int(addr == "RADAR_0x39a")]
-      counter = frame // freq % 0xF
     msg_values = values | {"COUNTER": counter}
     msg_values["CHECKSUM"] = create_checksum_can_canfd_blended(packer, CAN.ECAN, addr, msg_values)
     commands.append(packer.make_can_msg(addr, CAN.ECAN, msg_values))

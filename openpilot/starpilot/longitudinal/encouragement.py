@@ -248,7 +248,6 @@ class NudgePreferences:
     self.enabled = False
     self.gentle_curve_slowdown = True
     self.boost_scales = dict.fromkeys(BOOST_KEYS, 1.0)
-    self.boost_strengths: dict[str, float | None] = {}
     self.next_ns = 0
     self.last_ns = 0
 
@@ -279,15 +278,13 @@ class NudgePreferences:
         try:
           raw, readable = read_saved(self.params, key, 16)
           if readable and raw is None:
-            self.boost_strengths[name] = None
+            # Legacy values were percentages of each profile default, just as Galaxy displays them.
+            self.boost_scales[name] *= BOOST_DEFAULT_PERCENT[name] / 100.0
             continue
           percent = float(raw) if readable and raw is not None else -1.0
           if not 0.0 <= percent <= MAX_BOOST_PERCENT:
             raise ValueError("Invalid saved Boost Strength")
-          self.boost_strengths[name] = percent / 100.0
-          baseline = BOOST_DEFAULT_PERCENT[name]
-          extra_scale = 1.0 + (percent - baseline) / 100.0
-          self.boost_scales[name] = min(MAX_BOOST_PERCENT / 100.0, extra_scale)
+          self.boost_scales[name] = percent / 100.0
         except (OSError, RuntimeError, TypeError, ValueError):
-          self.boost_strengths[name] = self.boost_scales[name] = 0.0
+          self.boost_scales[name] = 0.0
     return self.enabled

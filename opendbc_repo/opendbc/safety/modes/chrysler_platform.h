@@ -32,12 +32,5 @@
 #define CHRYSLER_RAM_HD_LKAS_COMMAND     0x276U
 #define CHRYSLER_RAM_HD_CRUISE_BUTTONS   0x23AU
 
-typedef enum {
-  CHRYSLER_RAM_DT,
-  CHRYSLER_RAM_HD,
-  CHRYSLER_PACIFICA,  // plus Jeep
-} ChryslerPlatform;
-static ChryslerPlatform chrysler_platform;
-
-#define CHRYSLER_ADDR(name) ((uint32_t)((chrysler_platform == CHRYSLER_RAM_DT) ? CHRYSLER_RAM_DT_##name : \
-                                        ((chrysler_platform == CHRYSLER_RAM_HD) ? CHRYSLER_RAM_HD_##name : CHRYSLER_##name)))
+#define CHRYSLER_ADDR(name) ((uint32_t)((safety_setup.chrysler_platform == CHRYSLER_RAM_DT) ? CHRYSLER_RAM_DT_##name : \
+                                        ((safety_setup.chrysler_platform == CHRYSLER_RAM_HD) ? CHRYSLER_RAM_HD_##name : CHRYSLER_##name)))

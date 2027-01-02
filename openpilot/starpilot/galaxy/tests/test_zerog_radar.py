@@ -38,11 +38,12 @@ def test_contract():
   index = {"format": 7, "name": "Test", "modules": [package()]}
   parsed = zg.read_catalog(source, index, None)["packages"][0]
   assert parsed["kind"] == "Port" and not parsed["base"]
+  assert zg.package(source, dict(package(), experimental=False))["experimental"] is False
   with pytest.raises(zg.Invalid, match="format 7"):
     zg.read_catalog(source, dict(index, format=6), None)
   with pytest.raises(zg.Invalid, match="direct local"):
     zg.confirm_release({}, parsed, False)
-  for field in [{"base": "a" * 40}, {"experimental": False}, {"port": dict(parsed["port"], radar=True)},
+  for field in [{"base": "a" * 40}, {"experimental": "false"}, {"port": dict(parsed["port"], radar=True)},
                 {"port": dict(parsed["port"], firmware={"panda_h7": "a" * 64})}, {"files": [dict(parsed["files"][0], path="other.py")]}]:
     with pytest.raises(zg.Invalid):
       zg.package(source, dict(package(), **field))

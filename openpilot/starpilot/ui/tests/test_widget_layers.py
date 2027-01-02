@@ -58,7 +58,7 @@ def test_projection_order_is_independent_from_native_and_survives_decode():
 def test_legacy_projection_order_adds_upstream_mode_widget():
   projection = default_layout_for_viewport((2880, 1080))
   projection['widgets'].pop(MODE_WIDGET)
-  projection['widgetOrder'] = [key for key in DEFAULT_WIDGET_ORDER['large'] if key not in (MODE_WIDGET, 'jetlink_status')]
+  projection['widgetOrder'] = [key for key in DEFAULT_WIDGET_ORDER['large'] if key not in (MODE_WIDGET, 'jetlink_status', 'signal_prompt')]
   migrated = validate_layout_for_viewport(projection, (2880, 1080))
   assert migrated['widgets'][MODE_WIDGET]['enabled'] is False
   assert migrated['widgetOrder'] == [*projection['widgetOrder'], MODE_WIDGET, 'nav_home', 'nav_work',
@@ -156,9 +156,9 @@ def test_renderer_dispatches_each_widget_in_saved_order(profile, viewport):
   state = NS(customization=document, camera_available=True, viewport_width=1860, alert=NS(size='none'), stopped_duration_s=65,
              appearance=NS(camera_view='road'))
   namespace['_ordered_widgets'](view, NS(x=30, y=30, width=1800, height=1020), state)
-  assert seen == [key for key in order if key != 'phone_notification']  # Toasts draw after the HUD.
+  assert seen == [key for key in order if key not in ('phone_notification', 'signal_prompt')]  # Toasts draw after the HUD.
   view.pip_layer.assert_called_once()  # Acquire the camera frame once, then draw each side at its layer.
-  for selected in (key for key in order if key != 'phone_notification'):
+  for selected in (key for key in order if key not in ('phone_notification', 'signal_prompt')):
     seen.clear()
     namespace['_ordered_widgets'](view, NS(x=30, y=30, width=1800, height=1020), state, only_widget=selected)
     assert seen == [selected]

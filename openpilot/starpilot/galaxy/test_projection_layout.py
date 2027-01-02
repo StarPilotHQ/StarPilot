@@ -51,6 +51,30 @@ class TestProjectionLayoutOwner(unittest.TestCase):
     snapshot = self.owner.snapshot()
     return {'revision': snapshot['revision'], 'document': copy.deepcopy(snapshot['document'])}
 
+  def test_road_cards_are_opt_in_and_independent(self):
+    from unittest.mock import patch
+    from openpilot.starpilot.system.starport.projection_layout import projection_customization
+    self.screen()
+    view = {"surface": "road", "id": "status", "title": "Status", "shape": "round", "size": 54}
+    item = {"id": "sample", "name": "Sample", "source": "repo", "port": {"extension": {"views": [view]}}}
+    with patch("openpilot.starpilot.galaxy.zerog_panels.running", return_value=[item]):
+      payload = self.payload()
+      doc = payload["document"]
+      key, = [key for key in doc["widgets"] if key.startswith("zerog_")]
+      self.assertFalse(doc["widgets"][key]["enabled"])
+      self.assertNotIn("projectionObstacles", projection_customization(doc, default_document()))
+      doc["widgets"][key].update(enabled=True, size=66, x=600, y=520)
+      doc["widgetOrder"] = self.owner.snapshot()["metadata"]["widgetOrder"]
+      self.owner.save(payload, session_valid=lambda: True)
+      saved = self.owner.snapshot()["document"]
+      self.assertEqual(saved["widgets"][key], doc["widgets"][key])
+      self.assertEqual(saved["widgetOrder"][-1], "car_exit")
+      self.assertTrue(projection_customization(saved, default_document())["projectionObstacles"])
+    self.assertNotIn(key, self.owner.snapshot()["document"]["widgets"])
+    self.owner.save(self.payload(), session_valid=lambda: True)
+    with patch("openpilot.starpilot.galaxy.zerog_panels.running", return_value=[item]):
+      self.assertEqual(self.owner.snapshot()["document"]["widgets"][key], doc["widgets"][key])
+
   def test_no_screen_no_fake_geometry(self):
     value = self.owner.snapshot()
     self.assertFalse(value['available'])

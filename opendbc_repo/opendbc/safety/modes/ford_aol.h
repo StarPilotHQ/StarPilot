@@ -59,10 +59,10 @@ static void ford_aol_neutral_reset(void) {
 
 static bool ford_aol_neutral_sources_current(void) {
   return ford_aol_enabled && ford_aol_retained_display_profile() && ((ford_aol_param & 1U) != 0U) &&
-    !relay_malfunction && ford_aol_drive && (ford_aol_eps == 0U) && ford_aol_lka_ready &&
+    !safety.relay_malfunction && ford_aol_drive && (ford_aol_eps == 0U) && ford_aol_lka_ready &&
     (ford_aol_main_available || ford_aol_main_off) &&
-    ((aol_host_axis_mask == 0U) || ford_aol_main_off || heartbeat_engaged) && ford_aol_neutral_request_seen &&
-    (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US) && aol_rx_healthy();
+    ((safety.aol_host_axis_mask == 0U) || ford_aol_main_off || safety.heartbeat_engaged) && ford_aol_neutral_request_seen &&
+    (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) <= AOL_HOST_REQUEST_TIMEOUT_US) && aol_rx_healthy();
 }
 
 static bool ford_aol_neutral_steering_current(void) {
@@ -154,16 +154,16 @@ static void ford_aol_host_request(uint8_t mask) {
 static uint8_t ford_aol_request_mask(void) {
   uint8_t result = 0U;
   const bool expired = ford_aol_request_seen &&
-    (safety_get_ts_elapsed(microsecond_timer_get(), aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
+    (safety_get_ts_elapsed(microsecond_timer_get(), safety.aol_host_request_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool token_expired = ford_aol_token && !ford_aol_token_claimed &&
     (safety_get_ts_elapsed(microsecond_timer_get(), ford_aol_token_ts) > AOL_HOST_REQUEST_TIMEOUT_US);
   const bool long_profile = (ford_aol_param & 1U) != 0U;
-  const bool lost_session = ford_aol_session && !heartbeat_engaged;
-  if (lost_session && (aol_host_axis_mask != 0U) && !ford_aol_main_off) { ford_aol_neutral_reset(); }
-  if (!aol_rx_healthy() || relay_malfunction || expired || lost_session) {
+  const bool lost_session = ford_aol_session && !safety.heartbeat_engaged;
+  if (lost_session && (safety.aol_host_axis_mask != 0U) && !ford_aol_main_off) { ford_aol_neutral_reset(); }
+  if (!aol_rx_healthy() || safety.relay_malfunction || expired || lost_session) {
     // Ordinary LONG cannot revive solely because a stale source/host recovers.
     // A fresh real PCM cruise activation is required after this withdrawal.
-    if (long_profile) { controls_allowed = false; }
+    if (long_profile) { safety.controls_allowed = false; }
     ford_aol_clear();
   } else {
     if (token_expired) {
@@ -171,10 +171,10 @@ static uint8_t ford_aol_request_mask(void) {
       // invalidate an independent, still-current ordinary LONG activation.
       ford_aol_clear();
     }
-    if (heartbeat_engaged) {
+    if (safety.heartbeat_engaged) {
       ford_aol_session = true;
-      result = aol_host_axis_mask & (long_profile ? 3U : 1U);
-      if (ford_aol_token && (((result & 1U) != 0U) || (((result & 2U) != 0U) && controls_allowed))) {
+      result = safety.aol_host_axis_mask & (long_profile ? 3U : 1U);
+      if (ford_aol_token && (((result & 1U) != 0U) || (((result & 2U) != 0U) && safety.controls_allowed))) {
         ford_aol_token_claimed = true;
       }
     }
@@ -185,19 +185,19 @@ static uint8_t ford_aol_request_mask(void) {
 static uint8_t ford_aol_permission_mask(void) {
   uint8_t result = 0U;
   if (ford_aol_eps >= 2U) {
-    controls_allowed = false;
+    safety.controls_allowed = false;
     ford_aol_clear();
   }
   const uint16_t base = ford_aol_param & 0xFFFEU;
   const bool needs_lka = (base == 2U) || (base == 10U) || (base == 12U);
   const uint8_t requested = ford_aol_request_mask();
-  if (((requested & 1U) != 0U) && (controls_allowed || ford_aol_token) &&
+  if (((requested & 1U) != 0U) && (safety.controls_allowed || ford_aol_token) &&
       ford_aol_main_available && ford_aol_drive && (ford_aol_eps == 0U) && (!needs_lka || ford_aol_lka_ready)) {
     result = 1U;
   }
-  if (((requested & 2U) != 0U) && ((ford_aol_param & 1U) != 0U) && controls_allowed &&
+  if (((requested & 2U) != 0U) && ((ford_aol_param & 1U) != 0U) && safety.controls_allowed &&
       ford_aol_main_available && ford_aol_drive && (ford_aol_eps < 2U) &&
-      !brake_pressed && !gas_pressed && !gas_pressed_prev) {
+      !safety.brake_pressed && !safety.gas_pressed && !safety.gas_pressed_prev) {
     result |= 2U;
   }
   if ((base == 2U) && ((result & 1U) == 0U)) {
@@ -216,7 +216,7 @@ static void ford_aol_rx(const CANPacket_t *msg) {
       if (!main_available) {
         ford_aol_clear();
         ford_aol_main_neutral = true;
-      } else if (ford_aol_main_neutral && !ford_aol_main_previous && (aol_host_axis_mask == 0U)) {
+      } else if (ford_aol_main_neutral && !ford_aol_main_previous && (safety.aol_host_axis_mask == 0U)) {
         ford_aol_arm();
       } else {
       }
@@ -228,7 +228,7 @@ static void ford_aol_rx(const CANPacket_t *msg) {
       const bool button = GET_BIT(msg, 40U);
       if (!button) {
         ford_aol_button_neutral = true;
-      } else if (ford_aol_button_neutral && !ford_aol_button_previous && (aol_host_axis_mask == 0U)) {
+      } else if (ford_aol_button_neutral && !ford_aol_button_previous && (safety.aol_host_axis_mask == 0U)) {
         ford_aol_arm();
       } else {
       }
@@ -239,7 +239,7 @@ static void ford_aol_rx(const CANPacket_t *msg) {
     } else if (msg_matches(msg, 0x82U, 0U, 8U)) {
       ford_aol_eps = msg->data[1] & 3U;
       if (ford_aol_eps >= 2U) {
-        controls_allowed = false;
+        safety.controls_allowed = false;
         ford_aol_clear();
       }
     } else if (msg_matches(msg, 0x3CCU, 0U, 8U)) {
@@ -279,8 +279,8 @@ static void ford_aol_rx(const CANPacket_t *msg) {
 // Accelerator override does not erase this lateral intent. The independent
 // longitudinal permission mask continues to require released accelerator/brake.
 static void ford_aol_full_engagement(bool cruise_rising) {
-  if (ford_aol_enabled && cruise_rising && controls_allowed && !brake_pressed &&
-      !relay_malfunction && aol_rx_healthy() && ford_aol_main_available && ford_aol_drive && (ford_aol_eps == 0U)) {
+  if (ford_aol_enabled && cruise_rising && safety.controls_allowed && !safety.brake_pressed &&
+      !safety.relay_malfunction && aol_rx_healthy() && ford_aol_main_available && ford_aol_drive && (ford_aol_eps == 0U)) {
     ford_aol_arm();
   }
 }
@@ -300,7 +300,7 @@ static bool ford_aol_param_valid(uint16_t param) {
 
 static void ford_aol_configure(uint16_t param) {
   ford_aol_reset();
-  ford_aol_enabled = ford_aol_param_valid(param) && ((unsigned int)alternative_experience == 32U);
+  ford_aol_enabled = ford_aol_param_valid(param) && ((unsigned int)safety.alternative_experience == 32U);
   ford_aol_manual = (param & 256U) != 0U;
   ford_aol_param = ford_profile_word(param) & ~256U;
   if (ford_aol_enabled) {
@@ -335,8 +335,8 @@ static void ford_aol_tx(const CANPacket_t *msg, bool accepted) {
     const bool retained_display = ford_aol_retained_display_profile() && ((ford_aol_owned & FORD_AOL_DISPLAY_OWNED) != 0U) &&
       (safety_get_ts_elapsed(microsecond_timer_get(), ford_aol_accepted_ts) <= AOL_HOST_REQUEST_TIMEOUT_US);
     const uint8_t permission = (accepted && (active || retained_display)) ? ford_aol_permission_mask() : 0U;
-    const bool steering_owned = accepted && active && (permission != 0U) && !relay_malfunction;
-    const bool display_owned = steering_owned || (accepted && retained_display && ((permission & 1U) != 0U) && !relay_malfunction);
+    const bool steering_owned = accepted && active && (permission != 0U) && !safety.relay_malfunction;
+    const bool display_owned = steering_owned || (accepted && retained_display && ((permission & 1U) != 0U) && !safety.relay_malfunction);
     ford_aol_owned = (steering_owned ? FORD_AOL_STEERING_OWNED : 0U) | (display_owned ? FORD_AOL_DISPLAY_OWNED : 0U);
     ford_aol_accepted_ts = microsecond_timer_get();
     ford_aol_host_actuator_seen = true;
@@ -378,7 +378,7 @@ static bool ford_aol_display_tx_allowed(const CANPacket_t *msg) {
   bool allowed = true;
   if (ford_aol_enabled && ford_aol_retained_display_profile()) {
     allowed = ((ford_aol_owned & FORD_AOL_DISPLAY_OWNED) != 0U) &&
-      ((ford_aol_permission_mask() & 1U) != 0U) && !relay_malfunction &&
+      ((ford_aol_permission_mask() & 1U) != 0U) && !safety.relay_malfunction &&
       (safety_get_ts_elapsed(microsecond_timer_get(), ford_aol_accepted_ts) <= AOL_HOST_REQUEST_TIMEOUT_US);
   }
   return allowed || (ford_aol_neutral_steering_current() && ford_aol_neutral_packet(msg));

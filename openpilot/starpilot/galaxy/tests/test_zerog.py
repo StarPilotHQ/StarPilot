@@ -29,7 +29,7 @@ class TestZeroG(TestCase):
     self.data["vehicle.json"] = zg.encode({"make": "Dodge", "model": "Intrepid", "year": 2003, "mode": "dashcam"})
     self.data["theme.json"] = zg.encode({"palette": {"text": "#FFFF00FF", "cardFill": "#974FD3FF", "cardBorder": "#101010FF"}})
     self.data["branch"] = zg.encode({"commit": {"sha": "1" * 40}})
-    modules = [{"id": k, "author": "Example", "name": k, "description": "Example", "version": version, "files": f,
+    modules = [{"id": k, "author": "Example", "name": k, "description": "Example", "version": version, "experimental": False, "files": f,
                     "base": "2" * 40 if k == "source" else ""} for k, f in files.items()]
     self.data["zerog.json"] = zg.encode({"format": 1, "name": "Test", "modules": modules})
 
@@ -52,14 +52,17 @@ class TestZeroG(TestCase):
     self.assertEqual(path.read_bytes(), original)
     self.assertFalse(zg.LOCK.locked())
 
-  def test_driving_models_are_experimental_data_that_need_no_matching_commit(self):
+  def test_driving_models_require_review_regardless_of_experimental_label(self):
     repository = "https://huggingface.co/example/models/resolve/main"
     raw = self.data["models.json"] = zg.encode({"repository": repository})
     index = zg.decode(self.data["zerog.json"])
     module = {"id": "models", "author": "Example", "name": "Models", "description": "Example", "version": "1.0.0", "experimental": True,
               "files": [{"path": "models.json", "size": len(raw), "sha256": zg.digest(raw)}]}
-    with self.assertRaisesRegex(zg.Invalid, "experimental"):
-      zg.parse_catalog(dict(self.state["sources"][-1]), {**index, "modules": [{**module, "experimental": False}]})
+    unmarked = zg.package(self.state["sources"][-1], dict(module, experimental=False))
+    self.assertFalse(unmarked["experimental"])
+    with self.assertRaisesRegex(zg.Invalid, "startup risk"):
+      zg.confirm_release({}, unmarked, True)
+    zg.confirm_release({"risk": True}, unmarked, True)
     self.data["zerog.json"] = zg.encode({**index, "modules": [*index["modules"], module]})
     self.run_action("refresh", source=self.source)
     self.run_action("install", source=self.source, id="models", experimental=True)
@@ -430,7 +433,7 @@ class TestZeroG(TestCase):
     packages = {p["id"]: p for p in self.state["sources"][0]["packages"]}
     self.assertEqual(packages["starboard"]["kind"], "Theme")
     self.assertEqual(packages["sad-trombone"]["kind"], "Sound")
-    self.assertEqual(packages["dodge-intrepid"]["kind"], "Port")
+    self.assertNotIn("dodge-intrepid", packages)
 
   def test_watch_does_not_install_source(self):
     with mock.patch.object(zg.compat, "local_reader", return_value=lambda *args: ""):
@@ -446,6 +449,16 @@ class TestZeroG(TestCase):
       zg.manage({"action": "reset", "revision": self.state["revision"]}, lambda: True, lambda: None, self.root,
                 selection=lambda: mock.Mock(platform=current["platform"], valid=True, readable=True))
     self.assertEqual(runtime.active(self.root)["vehicle.json"], current)
+
+  def test_experimental_is_required_and_strict(self):
+    item = zg.decode(self.data["zerog.json"])["modules"][0]
+    item.pop("experimental")
+    source = self.state["sources"][-1]
+    for invalid in (item, *(dict(item, experimental=value) for value in (None, "false", "true", 0, 1))):
+      with self.assertRaisesRegex(zg.Invalid, "experimental"):
+        zg.package(source, invalid)
+    for value in (True, False):
+      self.assertIs(zg.package(source, dict(item, experimental=value))["experimental"], value)
 
   def test_beta_and_experimental_need_explicit_consent(self):
     data = zg.decode(self.data["zerog.json"])
