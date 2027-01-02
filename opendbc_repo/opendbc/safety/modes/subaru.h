@@ -38,6 +38,7 @@
 
 #define MSG_SUBARU_ES_LKAS               0x122U
 #define MSG_SUBARU_ES_LKAS_ANGLE         0x124U
+#define MSG_SUBARU_Dashlights            0x390U
 #define MSG_SUBARU_ES_Distance           0x221U
 #define MSG_SUBARU_ES_Status             0x222U
 #define MSG_SUBARU_ES_DashStatus         0x321U
@@ -63,6 +64,7 @@
   {MSG_SUBARU_ES_DashStatus, SUBARU_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_ES_LKAS_State, SUBARU_MAIN_BUS, 8, .check_relay = true}, \
   {MSG_SUBARU_ES_Infotainment, SUBARU_MAIN_BUS, 8, .check_relay = true}, \
+  {MSG_SUBARU_Dashlights, SUBARU_CAM_BUS, 8, .check_relay = true}, \
   SUBARU_COMMON_TX_MSGS(SUBARU_ALT_BUS)
 
 #define SUBARU_COMMON_RX_CHECKS(alt_bus)                                                                                                         \
@@ -244,6 +246,28 @@ static bool subaru_alpha_long_tx(const CANPacket_t *msg) {
   return allowed;
 }
 
+static uint8_t subaru_dash_data[8][8];
+static uint32_t subaru_dash_ts[8];
+static bool subaru_dash_valid[8];
+static uint8_t subaru_dash_next;
+
+static bool subaru_dash_tx(const CANPacket_t *msg) {
+  const uint32_t now = microsecond_timer_get();
+  bool allowed = false;
+  for (uint8_t i = 0U; i < 8U; i++) {
+    bool matches = subaru_dash_valid[i] && (safety_get_ts_elapsed(now, subaru_dash_ts[i]) <= 100000U);
+    for (int j = 1; j < 8; j++) {
+      const uint8_t stock = subaru_dash_data[i][j];
+      matches &= (msg->data[j] == stock) || ((j == 6) && (msg->data[j] == (stock | 1U)));
+    }
+    if (matches && !allowed && (subaru_get_checksum(msg) == subaru_compute_checksum(msg))) {
+      allowed = true;
+      subaru_dash_valid[i] = false;
+    }
+  }
+  return allowed;
+}
+
 static bool subaru_standard_tx_hook(const CANPacket_t *msg) {
 
   const TorqueSteeringLimits SUBARU_STEERING_LIMITS      = SUBARU_STEERING_LIMITS_GENERATOR(2047, 50, 70);
@@ -290,8 +314,8 @@ static bool subaru_standard_tx_hook(const CANPacket_t *msg) {
     tx = true;
     bool violation = false;
 
-    if (msg->addr == 0x390U) {
-      violation |= !subaru_stop_start_tx(msg);
+    if (msg->addr == MSG_SUBARU_Dashlights) {
+      violation |= (msg->bus == SUBARU_CAM_BUS) ? !subaru_dash_tx(msg) : !subaru_stop_start_tx(msg);
     }
 
     if (msg->addr == 0x6BBU) {
@@ -460,6 +484,7 @@ static safety_config subaru_init(uint16_t raw_param) {
 
   static const CanMsg SUBARU_FORESTER_ANGLE_TX_MSGS[] = {
     SUBARU_BASE_TX_MSGS(SUBARU_MAIN_BUS, MSG_SUBARU_ES_LKAS_ANGLE)
+    {MSG_SUBARU_Dashlights, SUBARU_CAM_BUS, 8, .check_relay = true},
     SUBARU_COMMON_TX_MSGS(SUBARU_MAIN_BUS)
   };
 
@@ -493,6 +518,8 @@ static safety_config subaru_init(uint16_t raw_param) {
   // revert this in the PR that re-enables Subaru longitudinal: https://github.com/commaai/opendbc/pull/3689
 
   subaru_avh_init(avh);
+  subaru_dash_next = 0U;
+  for (int i = 0; i < 8; i++) {subaru_dash_valid[i] = false;}
   subaru_stop_start_init(stop_start, (uint8_t)(subaru_d_platform ? SUBARU_ALT_BUS : SUBARU_MAIN_BUS), param == 465U);
   subaru_sng_reset(((param == 8U) || (param == 520U)) &&
     (((unsigned int)safety.alternative_experience == 0U) || ((unsigned int)safety.alternative_experience == 32U)));
@@ -594,6 +621,13 @@ static safety_config subaru_init(uint16_t raw_param) {
 }
 
 static void subaru_optional_rx(const CANPacket_t *msg) {
+  if (subaru_lkas_angle && msg_matches(msg, MSG_SUBARU_Dashlights, SUBARU_MAIN_BUS, 8U) &&
+      (subaru_get_checksum(msg) == subaru_compute_checksum(msg))) {
+    subaru_dash_valid[subaru_dash_next] = true;
+    subaru_dash_ts[subaru_dash_next] = microsecond_timer_get();
+    for (int j = 1; j < 8; j++) {subaru_dash_data[subaru_dash_next][j] = msg->data[j];}
+    subaru_dash_next = (subaru_dash_next + 1U) % 8U;
+  }
   subaru_aol_optional_rx(msg);
   subaru_software_optional_rx(msg);
   subaru_sng_rx(msg);

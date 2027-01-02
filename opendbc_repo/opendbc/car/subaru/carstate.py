@@ -20,6 +20,7 @@ PADDLE_RATIO_HANDOFF_NS = 400_000_000
 class CarState(CarStateBase):
   def __init__(self, CP):
     super().__init__(CP)
+    self.dashlights_msgs = None
     from opendbc.car.subaru.startup import selected, StartupSources
     self.startup_sources = StartupSources(CP) if selected(CP) else None
     from opendbc.car.subaru.avh import selected as avh_selected, AvhSources
@@ -222,6 +223,11 @@ class CarState(CarStateBase):
        (not (self.CP.flags & SubaruFlags.PREGLOBAL) and cp.vl["Dashlights"]["UNITS"] == 1):
       ret.cruiseState.speed *= CV.MPH_TO_KPH
 
+    if self.CP.flags & SubaruFlags.LKAS_ANGLE:
+      dashlights = cp_angle.vl_all["Dashlights"]
+      if dashlights["COUNTER"] or self.dashlights_msgs is not None:
+        self.dashlights_msgs = [dict(zip(dashlights, vals, strict=True)) for vals in zip(*dashlights.values(), strict=True)]
+
     ret.seatbeltUnlatched = cp.vl["Dashlights"]["SEATBELT_FL"] == 1
     ret.doorOpen = any([cp.vl["BodyInfo"]["DOOR_OPEN_RR"],
                         cp.vl["BodyInfo"]["DOOR_OPEN_RL"],
@@ -342,4 +348,6 @@ class CarState(CarStateBase):
     }
     if CP.flags & SubaruFlags.D_PLATFORM:
       parsers[Bus.main] = CANParser(DBC[CP.carFingerprint][Bus.pt], [], CanBus.main)
+    if CP.flags & SubaruFlags.LKAS_ANGLE:
+      parsers[Bus.main if CP.flags & SubaruFlags.D_PLATFORM else Bus.pt].vl["Dashlights"]
     return parsers

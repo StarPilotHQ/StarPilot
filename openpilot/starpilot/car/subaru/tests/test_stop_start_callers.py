@@ -191,7 +191,10 @@ def test_actual_startup_factory_card_controls_native(enabled, manual, aol, subar
           assert all(accepted == (tick >= configure_delay) for address, _, _, accepted in tx if address == 0x322)
           dash_emissions += 1
         for address, data_hex, bus, accepted in tx:
-          if address == 0x390:
+          if address == 0x390 and bus == 2:
+            assert accepted == (tick >= configure_delay)
+            assert any(a == address and b == 0 and d.hex() == data_hex for a, d, b in incoming)
+          elif address == 0x390:
             assert enabled and accepted and bus == 1, (tick, tx)
             data = bytes.fromhex(data_hex)
             assert data[6] & 0x40

@@ -429,6 +429,11 @@ class CarController(CarControllerBase):
 
           can_sends.append(subarucan.create_es_distance(self.packer, self.frame // 5, CS.es_distance_msg, 0, pcm_cancel_cmd,
                                                         self.CP.openpilotLongitudinalControl, cruise_brake > 0, cruise_throttle))
+      elif self.CP.flags & SubaruFlags.LKAS_ANGLE and CS.dashlights_msgs is not None:
+        cancel = pcm_cancel_cmd and not (CS.out.brakePressed or CS.out.stockAeb)
+        for msg in CS.dashlights_msgs:
+          can_sends.append(subarucan.create_dashlights(self.packer, msg, cancel))
+        CS.dashlights_msgs.clear()
       else:
         cancel_frame_ready = True
         if self.CP.carFingerprint in FROGGER_ANGLE_SIBLINGS | {CAR.SUBARU_ASCENT_2023, CAR.SUBARU_LEGACY_2025}:

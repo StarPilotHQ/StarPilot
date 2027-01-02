@@ -13,9 +13,11 @@ from opendbc.safety.tests import test_subaru_gen2_angle_pair as pair
 CAR_ID = CAR.SUBARU_ASCENT_2023
 
 
-def setup_controller(car=CAR_ID):
+def setup_controller(car=CAR_ID, *, dashlights=True):
   cp = CarInterface.get_params(car, {0: {}, 1: {}, 2: {}}, [], False, False, False)
   _, frames = pair.TestSubaruGen2AnglePair.sources(car)
+  if not dashlights:
+    frames = [frame for frame in frames if frame[0] != 0x390]
   state = CarState(cp)
   parsers = state.get_can_parsers(cp)
   state.update(parsers)
@@ -168,7 +170,7 @@ class TestSubaruAscentController(unittest.TestCase):
         assert decoded['LKAS_Output'] == (545.0 if measured > 0 else -545.0)
 
   def test_cancel_waits_for_next_stock_counter_and_wraps(self):
-    cp, controller, command, state = setup_controller()
+    cp, controller, command, state = setup_controller(dashlights=False)
     parsers = state.get_can_parsers(cp)
     # Register lazy parser subscriptions before the first source frame.
     state.out = state.update(parsers)
@@ -200,7 +202,7 @@ class TestSubaruAscentController(unittest.TestCase):
     for car in (CAR.SUBARU_ASCENT_2023, CAR.SUBARU_CROSSTREK_2025, CAR.SUBARU_IMPREZA_2025,
                 CAR.SUBARU_LEGACY_2025, CAR.SUBARU_OUTBACK_2023, CAR.SUBARU_ASCENT):
       with self.subTest(car=car):
-        cp, controller, command, state = setup_controller(car)
+        cp, controller, command, state = setup_controller(car, dashlights=False)
         command.enabled = command.latActive = False
         command.cruiseControl.cancel = True
         parsers = state.get_can_parsers(cp)

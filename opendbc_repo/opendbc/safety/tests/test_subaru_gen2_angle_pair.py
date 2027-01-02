@@ -100,7 +100,7 @@ class TestSubaruGen2AnglePair(unittest.TestCase):
           self.assertNotEqual(steer[1][5:7], b'\x00\x00')
           self.arm(cp, frames)
           self.assertTrue(self.safety.safety_tx_hook(self.packet(steer)))
-          self.assertEqual({frame[0] for frame in sends}, {0x124, 0x321, 0x322})
+          self.assertEqual({frame[0] for frame in sends}, {0x124, 0x321, 0x322, 0x390})
           self.assertFalse(self.safety.safety_tx_hook(self.packet((0x122, bytes(8), 0))))
           self.assertFalse(self.safety.safety_tx_hook(self.packet((0x124, steer[1], 1))))
           self.assertFalse(self.safety.safety_tx_hook(self.packet((0x124, steer[1][:-1], 0))))
@@ -108,9 +108,11 @@ class TestSubaruGen2AnglePair(unittest.TestCase):
           cancel = structs.CarControl()
           cancel.cruiseControl.cancel = True
           _, cancel_sends = CarController(DBC[car], cp).update(cancel.as_reader(), state, 1_100_000_000)
-          distance = next(frame for frame in cancel_sends if frame[0] == 0x221)
-          self.assertEqual(distance[2], 1)
-          self.assertTrue(self.safety.safety_tx_hook(self.packet(distance)))
+          self.assertFalse(any(f[0] in (0x221, 0x390) for f in cancel_sends))
+          stock = next(f for f in frames if f[0] == 0x390)
+          self.assertEqual([f for f in sends if f[0] == 0x390], [(0x390, stock[1], 2)])
+          self.assertTrue(self.safety.safety_rx_hook(self.packet(stock)))
+          self.assertTrue(self.safety.safety_tx_hook(self.packet((0x390, stock[1], 2))))
 
           _, inactive, _ = self.controller(car, cp, frames, active=False)
           self.assertTrue(self.safety.safety_tx_hook(self.packet(inactive)))

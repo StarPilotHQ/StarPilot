@@ -416,7 +416,8 @@ def test_actual_full_engage_brake_reverse_temporary_recovery_mainoff(candidate, 
               suppress = ci.CS.out.cruiseState.available and ci.CC.angle_was_active and card.sm['carControl'].latActive
               expected_alert = bytes(3) if suppress else stock_chime
               assert bytes.fromhex(data)[2:5] == expected_alert, (candidate, tick, data)
-        assert not (candidate in FROGGER_ANGLE_SIBLINGS and any(frame[0] == 0x390 for frame in tx))
+        if candidate in FROGGER_ANGLE_SIBLINGS:
+          assert all(bus == 2 and accepted for addr, _, bus, accepted in tx if addr == 0x390)
         dash_decoder.update([(now, outgoing)])
         if any(address == 0x322 for address, _, _ in outgoing):
           dash = dash_decoder.vl['ES_LKAS_State']
