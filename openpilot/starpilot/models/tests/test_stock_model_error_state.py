@@ -162,6 +162,13 @@ class TestStockModelErrorState(unittest.TestCase):
     self.assertEqual(fixture.events, ['upload', 'warp', 'model', 'callback', 'output_read', 'parse'])
     self.assert_preprocessing(fixture)
 
+  def test_direct_input_skips_upload_before_warp(self):
+    fixture = self.fixture(legacy=False, chestnut=False, flag=7)
+    fixture.model.copy_inputs = None
+    self.assertIs(self.invoke(fixture), fixture.parsed)
+    self.assertEqual(fixture.events, ['warp', 'model', 'callback', 'output_read', 'parse'])
+    self.assert_preprocessing(fixture)
+
   def test_state_buffers_rotate_only_after_success(self):
     for legacy in (True, False):
       fixture = self.fixture(legacy=legacy, chestnut=True, flag=0)

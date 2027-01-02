@@ -300,6 +300,10 @@ class ModelState:
       self.copy_inputs = compile_copy(device)
       self.copy_inputs()
       self.input_host, self.input_device = host._buffer(), device._buffer()
+      if not self.chestnut and (mapped := self.input_device._host_mv()) is not None:
+        self.input_device.allocator.dev.synchronize()
+        self.packed_input = np.frombuffer(mapped, dtype=np.uint8, count=self.packed_input.size)
+        self.copy_inputs = None
     self.npy = {}
     offset = 0
     for name, shape in shapes.items():
@@ -327,7 +331,7 @@ class ModelState:
 
     if selected_legacy():
       self.input_device.copy_from(self.input_host)
-    else:
+    elif self.copy_inputs is not None:
       self.copy_inputs()
     self.input_queues['new_img'] = self.run_warp(**self.warp_inputs)
     self.run_model(output_buffers=self.outputs, **self.input_queues)
