@@ -47,10 +47,10 @@ def run_case(candidate, alpha, disable, radar_mode, tmp_path, *, aol=True, has_f
 
   def native_view(host):
     cfg = structs.CarParams.SafetyConfig(
-      safetyModel=ctypes.c_uint16.in_dll(native_globals, 'current_safety_mode').value,
-      safetyParam=ctypes.c_uint16.in_dll(native_globals, 'current_safety_param').value)
+      safetyModel=native_globals.get_current_safety_mode(),
+      safetyParam=native_globals.get_current_safety_param())
     return SimpleNamespace(CP=SimpleNamespace(safetyConfigs=[cfg],
-      alternativeExperience=ctypes.c_int.in_dll(native_globals, 'alternative_experience').value))
+      alternativeExperience=native_globals.get_alternative_experience()))
 
   def diag_recv(wait_for_one=False):
     del wait_for_one
@@ -61,7 +61,7 @@ def run_case(candidate, alpha, disable, radar_mode, tmp_path, *, aol=True, has_f
     return [batch]
 
   def diag_send(messages):
-    assert ctypes.c_uint16.in_dll(native_globals, 'current_safety_mode').value == int(structs.CarParams.SafetyModel.elm327)
+    assert native_globals.get_current_safety_mode() == int(structs.CarParams.SafetyModel.elm327)
     for message in messages:
       assert safety.safety_tx_hook(libsafety_py.make_CANPacket(message.address, message.src, message.dat))
       assert message.address == 0x750 and message.src == 0
@@ -207,7 +207,7 @@ def run_case(candidate, alpha, disable, radar_mode, tmp_path, *, aol=True, has_f
         cc = cc_event.carControl
         helpers.deliver(host.sm, [cc_event, *native, *events.values()])
         host.controls_update(cs, cc)
-        if diagnostic and host.ci_initialized and ctypes.c_uint16.in_dll(native_globals, 'current_safety_mode').value == initial_mode:
+        if diagnostic and host.ci_initialized and native_globals.get_current_safety_mode() == initial_mode:
           # The real pandad waits for Card's asynchronous Params handoff.
           # Poll its actual write; never set the readiness flag in the fixture.
           for _ in range(50):
@@ -223,7 +223,7 @@ def run_case(candidate, alpha, disable, radar_mode, tmp_path, *, aol=True, has_f
           if has_filter:
             assert frame.address != 0x750, 'Filter path must not keep radar disabled'
           packet = libsafety_py.make_CANPacket(frame.address, frame.src, bytes(frame.dat))
-          if diagnostic and ctypes.c_uint16.in_dll(native_globals, 'current_safety_mode').value == initial_mode:
+          if diagnostic and native_globals.get_current_safety_mode() == initial_mode:
             # Radar initialization still owns ELM327: actual native refusal is
             # required until Card publishes and pandad consumes ControlsReady.
             assert not cc.latActive and not cc.longActive

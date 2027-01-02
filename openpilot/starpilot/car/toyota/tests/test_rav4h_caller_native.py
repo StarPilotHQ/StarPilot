@@ -460,8 +460,8 @@ def run_case(stock, scenario='nominal', *, aol=True, candidate=CAR.TOYOTA_RAV4H,
           intent_bytes = intent_wire.as_builder().to_bytes() if intent_wire is not None else b''
           capability = int(bool(ctypes.c_void_p.in_dll(native_globals, 'aol_policy').value))
           capability |= 2 * int(ctypes.c_bool.in_dll(native_globals, 'aol_optional_release_capable').value)
-          model = ctypes.c_uint16.in_dll(native_globals, 'current_safety_mode').value
-          word = ctypes.c_uint16.in_dll(native_globals, 'current_safety_param').value
+          model = native_globals.get_current_safety_mode()
+          word = native_globals.get_current_safety_param()
           state_event = sd_events.get('selfdriveState', prev.get('selfdriveState'))
           packed = bridge.plan_host(model, word, safety.aol_get_request_mask(), safety.aol_get_permission_mask(),
             time.monotonic_ns(), axis_bytes, len(axis_bytes), intent_bytes, len(intent_bytes), bool(state_event.selfdriveState.enabled), capability)
@@ -497,8 +497,8 @@ def run_case(stock, scenario='nominal', *, aol=True, candidate=CAR.TOYOTA_RAV4H,
           before_tx = {
             'nativePermission': int(safety.aol_get_permission_mask()), 'nativeRequest': int(safety.aol_get_request_mask()),
             'controlsAllowed': bool(safety.get_controls_allowed()), 'configValid': bool(safety.safety_config_valid()),
-            'heartbeatEngaged': ctypes.c_bool.in_dll(native_globals, 'heartbeat_engaged').value,
-            'globals': {name: ctypes.c_int.in_dll(native_globals, name).value for name in
+            'heartbeatEngaged': bool(native_globals.get_heartbeat_engaged()),
+            'globals': {name: getattr(native_globals, f"get_{name}")() for name in
                         ('desired_torque_last', 'rt_torque_last', 'valid_steer_req_count', 'invalid_steer_req_count')},
           }
           expected_tx = True if native_tx_expected is None else native_tx_expected(tick, f, host.CP, safety)

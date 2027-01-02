@@ -184,6 +184,30 @@ float get_vehicle_speed_max(void){
   return vehicle_speed.max / VEHICLE_SPEED_FACTOR;
 }
 
+int get_alternative_experience(void) {
+  return (int)safety.alternative_experience;
+}
+
+int get_heartbeat_engaged(void) {
+  return (int)safety.heartbeat_engaged;
+}
+
+int get_desired_torque_last(void) {
+  return (int)safety.desired_torque_last;
+}
+
+int get_rt_torque_last(void) {
+  return (int)safety.rt_torque_last;
+}
+
+int get_valid_steer_req_count(void) {
+  return (int)safety.valid_steer_req_count;
+}
+
+int get_invalid_steer_req_count(void) {
+  return (int)safety.invalid_steer_req_count;
+}
+
 int get_current_safety_mode(void){
   return safety.current_safety_mode;
 }

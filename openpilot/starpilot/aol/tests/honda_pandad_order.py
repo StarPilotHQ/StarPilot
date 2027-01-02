@@ -18,8 +18,8 @@ class PandadOrder:
     # Board USB0xd5 initializer reads request first, permission second.
     request = int(self.safety.aol_get_request_mask())
     permission = int(self.safety.aol_get_permission_mask())
-    mode = ctypes.c_uint16.in_dll(self.lib, 'current_safety_mode').value
-    word = ctypes.c_uint16.in_dll(self.lib, 'current_safety_param').value
+    mode = self.lib.get_current_safety_mode()
+    word = self.lib.get_current_safety_param()
     capability = int(ctypes.c_void_p.in_dll(self.lib, 'aol_policy').value is not None)
     return request, permission, mode, word, capability
 
