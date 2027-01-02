@@ -210,7 +210,7 @@ class TestRetainedAgnos(unittest.TestCase):
         required, accepted, policy = subprocess.check_output(['bash', '-c', script], text=True).splitlines()
         self.assertEqual(accepted.split(), [target, version])
         self.assertEqual(required, target)
-        self.assertEqual(policy, 'retain')
+        self.assertEqual(policy, 'auto')
 
   def test_runtime_still_requires_upgrade_when_legacy_staging_accepts_old_os(self):
     self.environment.write_text('export AGNOS_VERSION="20.5.2"\nexport AGNOS_UPDATE_POLICY="auto"\n' +
