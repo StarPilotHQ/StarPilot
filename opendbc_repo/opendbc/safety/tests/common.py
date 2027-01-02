@@ -987,6 +987,10 @@ class SafetyTest(SafetyTestBase):
             if {attr, current_test}.issubset({'TestGmCameraSafety', 'TestGmCameraLongitudinalSafety', 'TestGmAscmSafety',
                                               'TestGmCameraEVSafety', 'TestGmCameraLongitudinalEVSafety', 'TestGmAscmEVSafety'}):
               continue
+            if {attr, current_test} == {'TestPsaStockSafety', 'TestPsaAngleCamBusSafety'}:
+              self.assertEqual(tc.SAFETY_MODEL, self.SAFETY_MODEL)
+              self.assertEqual(tx, self.TX_MSGS)
+              continue
             if attr.startswith('TestFord') and current_test.startswith('TestFord'):
               continue
             if attr.startswith('TestHyundaiCanfd') and current_test.startswith('TestHyundaiCanfd'):
